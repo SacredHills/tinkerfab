@@ -36,6 +36,7 @@ add_library(tfcore STATIC
   src/core/Document.cpp
   src/core/ProjectIO.cpp
   src/core/Import.cpp
+  src/core/Snapping.cpp
 )
 target_include_directories(tfcore PUBLIC src)
 target_include_directories(tfcore SYSTEM PRIVATE third_party/nanosvg)

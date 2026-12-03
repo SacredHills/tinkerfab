@@ -15,6 +15,7 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Align, space evenly, mirror, duplicate, copy/paste, lock, hide, rename
 - Undo/redo
 - Save and open `.cadproj` projects, with autosave, crash recovery and backups
+- Measure between any two points, and line objects up by dragging them
 - Text shapes in any installed font; change the words, font or letter size later,
   or make it a hole and group it to engrave
 - Import STL, OBJ, STEP and SVG (File → Import, Ctrl+I, or drop a file on the

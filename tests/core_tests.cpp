@@ -1,5 +1,6 @@
 #include "core/Import.h"
 #include "core/ProjectIO.h"
+#include "core/Snapping.h"
 
 #include <STEPControl_Reader.hxx>
 #include <gtest/gtest.h>
@@ -623,4 +624,56 @@ TEST(Import, BadFilesAreRefusedWithAMessage)
     EXPECT_THROW(importFile(dir.path / "missing.stl"), GeometryError);
     writeText(dir.path / "bad.obj", "v 0 0 0\nf 1 2 3\n");
     EXPECT_THROW(importFile(dir.path / "bad.obj"), GeometryError);
+}
+
+namespace {
+std::vector<Vec3> ofKind(const Node& n, SnapKind kind)
+{
+    std::vector<Vec3> out;
+    for (const SnapPoint& s : placedPoints(n, outlinePoints(localMesh(n))))
+        if (s.kind == kind)
+            out.push_back(s.position);
+    return out;
+}
+} // namespace
+
+TEST(Snapping, BoxesOfferCornersMidpointsAndFaceCentres)
+{
+    const Node box = shape("box", {5, 0, 10}, {40, 30, 20});
+    EXPECT_EQ(ofKind(box, SnapKind::Corner).size(), 8u);
+    EXPECT_EQ(ofKind(box, SnapKind::Midpoint).size(), 12u);
+    EXPECT_EQ(ofKind(box, SnapKind::FaceCentre).size(), 6u);
+    for (const Vec3& c : ofKind(box, SnapKind::Corner)) {
+        EXPECT_NEAR(std::abs(c.x - 5), 20, 1e-4);
+        EXPECT_NEAR(std::abs(c.y), 15, 1e-4);
+        EXPECT_NEAR(std::abs(c.z - 10), 10, 1e-4);
+    }
+}
+
+TEST(Snapping, CylindersOfferTheirCircleCentresAndNoSeamPoints)
+{
+    const Node c = shape("cylinder", {5, 7, 10}, {20, 20, 20});
+    const auto centres = ofKind(c, SnapKind::Centre);
+    ASSERT_EQ(centres.size(), 2u);
+    for (const Vec3& p : centres) {
+        EXPECT_NEAR(p.x, 5, 0.01);
+        EXPECT_NEAR(p.y, 7, 0.01);
+        EXPECT_NEAR(std::abs(p.z - 10), 10, 0.01);
+    }
+    EXPECT_TRUE(ofKind(c, SnapKind::Corner).empty());
+    EXPECT_TRUE(ofKind(c, SnapKind::Midpoint).empty());
+}
+
+TEST(Snapping, AlignmentPicksTheNearestEdgeOrCentreWithinReach)
+{
+    Bounds moving, still;
+    moving.add(Vec3{10.6, 0, 0});
+    moving.add(Vec3{30.6, 10, 10});
+    still.add(Vec3{-10, 0, 0});
+    still.add(Vec3{10, 10, 10});
+    const auto snap = alignSnap(moving, {still}, 0, 1.0);
+    ASSERT_TRUE(snap);
+    EXPECT_NEAR(snap->shift, -0.6, 1e-9);
+    EXPECT_NEAR(snap->value, 10, 1e-9);
+    EXPECT_FALSE(alignSnap(moving, {still}, 0, 0.5));
 }

@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QDragEnterEvent>
 #include <QInputDialog>
@@ -79,6 +80,16 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     snapBox_->setObjectName("snap");
     for (double step : kSnapSteps)
         snapBox_->addItem(step == 0 ? "Off" : QString("%1 mm").arg(step), step);
+    auto* objects = new QCheckBox("Snap to objects");
+    objects->setObjectName("snapObjects");
+    objects->setToolTip("Dragged objects line up with others. Hold Alt to turn off briefly.");
+    objects->setChecked(QSettings().value("snapObjects", true).toBool());
+    viewport_->snapObjects = objects->isChecked();
+    connect(objects, &QCheckBox::toggled, this, [this](bool on) {
+        viewport_->snapObjects = on;
+        QSettings().setValue("snapObjects", on);
+    });
+    statusBar()->addPermanentWidget(objects);
     statusBar()->addPermanentWidget(new QLabel("Snap"));
     statusBar()->addPermanentWidget(snapBox_);
     statusBar()->addPermanentWidget(new QLabel("Units"));
@@ -148,6 +159,10 @@ void MainWindow::createActions()
                               [this] { exportDialog(false); });
     auto* exportSelected = make("exportSelection", "Export selection…", nullptr, K("Ctrl+Shift+E"),
                                 [this] { exportDialog(true); });
+    auto* measureAction = make("measure", "Measure", "measure", K("M"), [] {});
+    measureAction->setCheckable(true);
+    connect(measureAction, &QAction::toggled, viewport_, &Viewport::setMeasuring);
+    connect(viewport_, &Viewport::measuringChanged, measureAction, &QAction::setChecked);
     auto* quitAction = make("quit", "Quit", nullptr, K::Quit, [this] { close(); });
 
     auto* undoAction = make("undo", "Undo", "undo", K::Undo, [this] { doc_.undo(); });
@@ -276,6 +291,8 @@ void MainWindow::createActions()
     edit->addMenu(alignMenu);
     edit->addMenu(mirrorMenu);
     edit->addAction(floorAction);
+    edit->addSeparator();
+    edit->addAction(measureAction);
     menuBar()->addMenu(viewMenu);
     auto* help = menuBar()->addMenu("&Help");
     help->addAction("Controls", this, [this] {
@@ -289,6 +306,8 @@ void MainWindow::createActions()
             "Exact size: click a size label next to the object, type, press Enter\n"
             "Rotate: drag a curved arrow (15° steps; pull outward or hold Ctrl for 1°),\n"
             "or click the arrow and type the degrees\n\n"
+            "Measure: press M or the ruler button, then click two points. Esc finishes.\n"
+            "Dragged objects line up with others (hold Alt to stop that).\n\n"
             "Import: File menu, the toolbar, or drop an STL, OBJ, STEP or SVG file on the window\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
@@ -304,6 +323,7 @@ void MainWindow::createActions()
     bar->addActions({copyAction, pasteAction, duplicateAction, deleteAction});
     bar->addSeparator();
     bar->addActions({groupAction, ungroupAction});
+    bar->addAction(measureAction);
     auto menuButton = [bar](QMenu* menu) {
         bar->addAction(menu->menuAction());
         if (auto* b = qobject_cast<QToolButton*>(bar->widgetForAction(menu->menuAction())))

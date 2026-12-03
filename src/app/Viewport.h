@@ -1,5 +1,6 @@
 #pragma once
 #include "core/ProjectIO.h"
+#include "core/Snapping.h"
 
 #include <QMatrix4x4>
 #include <QOpenGLBuffer>
@@ -37,6 +38,17 @@ struct DimensionLabel {
     QString text;
 };
 
+// A point the measuring tool caught, and what kind of point it is.
+struct MeasurePoint {
+    Vec3 position;
+    QString kind;
+};
+
+// While moving: a line showing what the object has lined up with.
+struct SnapGuide {
+    Vec3 from, to;
+};
+
 enum class StandardView { Home, Top, Bottom, Front, Back, Left, Right };
 
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
@@ -57,12 +69,20 @@ public:
     void frame(bool selectionOnly);
 
     bool lockProportions = false;
+    bool snapObjects = true; // moved objects line up with others (Alt: off)
     bool leftDragOrbits = false;
 
     static QColor defaultBackground() { return {58, 64, 72}; } // gunmetal
     QColor background() const { return background_; }
     void setBackground(const QColor& color);
 
+    // Measuring: click two points to read the distance between them.
+    void setMeasuring(bool on);
+    bool measuring() const { return measuring_; }
+    MeasurePoint snapAt(const QPointF& screen) const;
+    const std::vector<MeasurePoint>& measurePoints() const { return measured_; }
+    std::optional<double> measuredDistance() const;
+    const std::vector<SnapGuide>& guides() const { return guides_; }
     // Add a library shape at the centre of the view.
     void addShape(const QString& libraryId);
     void showMessage(const QString& text);
@@ -85,6 +105,7 @@ signals:
     void selectionChanged();
     void cameraChanged();
     void message(const QString& text);
+    void measuringChanged(bool on);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -116,7 +137,13 @@ private:
     NodePtr singleEditable() const;
     Node ghostAt(const QString& libraryId, const QPointF& screen) const;
 
-    void applyMove(const QPointF& pos);
+    void applyMove(const QPointF& pos, Qt::KeyboardModifiers modifiers);
+    // Bounds of the dragged objects where they started, and of everything else.
+    void rememberBounds();
+    // Movement along an axis after lining up with objects, else the grid.
+    double snappedDelta(double delta, int axis, bool objects, double tolerance);
+    void drawMeasurement(QPainter& p);
+    QString lengthText(double mm) const;
     void applyHandle(const QPointF& pos, Qt::KeyboardModifiers modifiers);
     void applyEdit(const Document::Ids& ids, const std::function<void(Node&)>& change);
     double snapped(double v) const;
@@ -159,6 +186,16 @@ private:
     double dragStartAngle_ = 0;  // radians
     double draggedDegrees_ = 0;
     NodeId editorNode_ = 0;
+
+    Bounds startBounds_;
+    std::vector<Bounds> otherBounds_;
+    std::vector<SnapGuide> guides_;
+
+    bool measuring_ = false;
+    std::vector<MeasurePoint> measured_; // none, one or two
+    std::optional<MeasurePoint> hover_;
+    Document::Nodes measuredScene_;      // a changed scene voids the measurement
+    mutable std::map<std::uint64_t, std::vector<SnapPoint>> outlineCache_; // by mesh
 
     QString toast_;
     QTimer toastTimer_;

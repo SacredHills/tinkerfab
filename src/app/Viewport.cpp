@@ -126,6 +126,10 @@ void Viewport::setSelection(const Document::Ids& ids)
 
 void Viewport::pruneSelection()
 {
+    if (!measured_.empty() && measuredScene_ != doc_.nodes()) {
+        measured_.clear();
+        hover_.reset();
+    }
     Document::Ids kept;
     for (NodeId id : selection_)
         if (const auto n = doc_.find(id); n && n->visible)
@@ -706,7 +710,125 @@ std::optional<Vec3> planeHit(const Vec3& origin, const Vec3& dir, const Vec3& po
 }
 } // namespace
 
-void Viewport::applyMove(const QPointF& pos)
+// ---- snapping and measuring ------------------------------------------------
+
+void Viewport::rememberBounds()
+{
+    startBounds_ = {};
+    otherBounds_.clear();
+    for (const auto& n : doc_.nodes()) {
+        if (!n->visible)
+            continue;
+        const Bounds b = worldBounds(*n);
+        if (startPositions_.count(n->id)) {
+            startBounds_.add(b.min);
+            startBounds_.add(b.max);
+        } else if (!selection_.count(n->id)) {
+            otherBounds_.push_back(b);
+        }
+    }
+}
+
+double Viewport::snappedDelta(double delta, int axis, bool objects, double tolerance)
+{
+    if (objects && startBounds_.valid()) {
+        Bounds moved = startBounds_;
+        moved.min[axis] += delta;
+        moved.max[axis] += delta;
+        if (const auto s = alignSnap(moved, otherBounds_, axis, tolerance)) {
+            // The guide runs along another axis, past both objects.
+            const int along = axis == 0 ? 1 : 0;
+            SnapGuide g;
+            g.from[axis] = g.to[axis] = s->value;
+            g.from[along] = std::min(moved.min[along], s->other.min[along]);
+            g.to[along] = std::max(moved.max[along], s->other.max[along]);
+            const int third = 3 - axis - along;
+            g.from[third] = g.to[third] =
+                third == 2 ? startBounds_.min.z : startBounds_.center()[third];
+            guides_.push_back(g);
+            return delta + s->shift;
+        }
+    }
+    return snapped(delta);
+}
+
+void Viewport::setMeasuring(bool on)
+{
+    if (on == measuring_)
+        return;
+    finishDrag(true);
+    closeEditor();
+    measuring_ = on;
+    measured_.clear();
+    hover_.reset();
+    hoverAxis_ = -1;
+    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    if (on)
+        showMessage("Measure: click two points. Esc to finish.");
+    emit measuringChanged(on);
+    update();
+}
+
+MeasurePoint Viewport::snapAt(const QPointF& screen) const
+{
+    struct Candidate {
+        double score;
+        SnapPoint point;
+    };
+    static const char* const names[] = {"Corner", "Centre", "Midpoint", "Face centre"};
+    static const double preference[] = {4, 3, 1, 0}; // pixels of head start
+    std::vector<Candidate> near;
+    for (const auto& n : doc_.nodes()) {
+        if (!n->visible)
+            continue;
+        const Mesh& mesh = localMesh(*n);
+        auto it = outlineCache_.find(mesh.serial);
+        if (it == outlineCache_.end())
+            it = outlineCache_.emplace(mesh.serial, outlinePoints(mesh)).first;
+        for (const SnapPoint& p : placedPoints(*n, it->second)) {
+            const double distance = QLineF(project(p.position), screen).length();
+            if (distance <= 12)
+                near.push_back({distance - preference[int(p.kind)], p});
+        }
+    }
+    std::sort(near.begin(), near.end(),
+              [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+    for (size_t i = 0; i < near.size() && i < 40; ++i) {
+        // Skip points hidden behind something.
+        const Vec3 at = near[i].point.position;
+        const QPointF on = project(at);
+        const Ray ray = rayAt(on);
+        Vec3 hit;
+        if (pick(on, &hit) &&
+            dot(hit - ray.origin, ray.dir) <
+                dot(at - ray.origin, ray.dir) - std::max(0.05, 3 * worldPerPixel(at)))
+            continue;
+        return {at, names[int(near[i].point.kind)]};
+    }
+    Vec3 hit;
+    if (pick(screen, &hit))
+        return {hit, "Surface"};
+    const Ray ray = rayAt(screen);
+    if (const auto ground = planeHit(ray.origin, ray.dir, {}, {0, 0, 1}))
+        return {{snapped(ground->x), snapped(ground->y), 0}, "Grid"};
+    return {camera_.target, "Grid"};
+}
+
+std::optional<double> Viewport::measuredDistance() const
+{
+    if (measured_.size() != 2)
+        return std::nullopt;
+    return length(measured_[1].position - measured_[0].position);
+}
+
+QString Viewport::lengthText(double mm) const
+{
+    double v = mm / millimetersPer(doc_.units);
+    v = std::round(v * 1e4) / 1e4;
+    return QString::number(v == 0 ? 0 : v, 'g', 7);
+}
+
+void Viewport::applyMove(const QPointF& pos, Qt::KeyboardModifiers modifiers)
 {
     const Ray ray = rayAt(pos);
     // Slide on the horizontal plane; in side views use the screen plane instead.
@@ -715,8 +837,11 @@ void Viewport::applyMove(const QPointF& pos)
     if (!hit)
         return;
     Vec3 delta = *hit - grabPoint_;
+    const bool objects = snapObjects && !(modifiers & Qt::AltModifier);
+    const double tolerance = 8 * worldPerPixel(grabPoint_);
+    guides_.clear();
     for (int i = 0; i < 3; ++i)
-        delta[i] = snapped(delta[i]);
+        delta[i] = snappedDelta(delta[i], i, objects && std::abs(normal[i]) < 0.9, tolerance);
     applyEdit(selection_, [&](Node& n) {
         if (const auto it = startPositions_.find(n.id); it != startPositions_.end())
             n.position = it->second + delta;
@@ -741,7 +866,11 @@ void Viewport::applyHandle(const QPointF& pos, Qt::KeyboardModifiers modifiers)
         const auto t = lineParameter(grabPoint_, d, ray.origin, ray.dir);
         if (!t)
             return;
-        const double delta = snapped(*t - startParameter_);
+        guides_.clear();
+        const double delta =
+            snappedDelta(*t - startParameter_, axis,
+                         snapObjects && !(modifiers & Qt::AltModifier),
+                         8 * worldPerPixel(grabPoint_));
         applyEdit(selection_, [&](Node& n) {
             if (const auto it = startPositions_.find(n.id); it != startPositions_.end())
                 n.position = it->second + d * delta;
@@ -851,6 +980,7 @@ void Viewport::finishDrag(bool cancel)
     drag_ = Drag::None;
     startNode_.reset();
     startPositions_.clear();
+    guides_.clear();
     dragLabel_.clear();
     update();
 }
@@ -873,6 +1003,17 @@ void Viewport::mousePressEvent(QMouseEvent* e)
     closeEditor();
     if (e->button() != Qt::LeftButton || clickNavCube(pressPos_))
         return;
+    if (measuring_) {
+        if (measured_.size() == 2)
+            measured_.clear();
+        measured_.push_back(snapAt(pressPos_));
+        measuredScene_ = doc_.nodes();
+        if (const auto d = measuredDistance())
+            showMessage(QString("Distance %1 %2. Click to measure again, Esc to finish.")
+                            .arg(lengthText(*d), unitSuffix(doc_.units)));
+        update();
+        return;
+    }
     for (const DimensionLabel& label : dimensionLabels())
         if (label.rect.contains(pressPos_)) {
             editDimension(label.axis);
@@ -900,6 +1041,7 @@ void Viewport::mousePressEvent(QMouseEvent* e)
         activeHandle_ = h;
         startNode_ = singleEditable();
         remember();
+        rememberBounds();
         draggedDegrees_ = 0;
         if (h.type == HandleType::Rotate) {
             const auto hit = ringHit(*startNode_, h.axis, pressPos_);
@@ -949,6 +1091,7 @@ void Viewport::mousePressEvent(QMouseEvent* e)
         if (selection_.count(id)) {
             grabPoint_ = hit;
             remember();
+            rememberBounds();
             drag_ = Drag::Pending; // becomes a move once the mouse travels
         }
         return;
@@ -967,6 +1110,12 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
         finishDrag(false);
     switch (drag_) {
     case Drag::None: {
+        if (measuring_) {
+            hover_ = snapAt(pos);
+            setCursor(Qt::CrossCursor);
+            update();
+            return;
+        }
         bool overHandle = false;
         int hover = -1;
         for (const Handle& h : handles()) {
@@ -997,9 +1146,9 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
             return;
         drag_ = Drag::Move;
         doc_.beginInteraction();
-        applyMove(pos);
+        applyMove(pos, e->modifiers());
         break;
-    case Drag::Move: applyMove(pos); break;
+    case Drag::Move: applyMove(pos, e->modifiers()); break;
     case Drag::Handle: applyHandle(pos, e->modifiers()); break;
     case Drag::Orbit: {
         CameraState c = camera_;
@@ -1059,6 +1208,11 @@ void Viewport::keyPressEvent(QKeyEvent* e)
     if (e->key() == Qt::Key_Escape) {
         if (drag_ != Drag::None)
             finishDrag(true);
+        else if (measuring_ && !measured_.empty()) {
+            measured_.clear();
+            update();
+        } else if (measuring_)
+            setMeasuring(false);
         else
             setSelection({});
         return;
@@ -1384,13 +1538,53 @@ void drawLabel(QPainter& p, const QPointF& at, const QString& text)
 }
 } // namespace
 
+void Viewport::drawMeasurement(QPainter& p)
+{
+    auto marker = [&](const MeasurePoint& m) {
+        const QPointF at = project(m.position);
+        p.setPen(QPen(QColor(20, 22, 26), 3.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(at, 5, 5);
+        p.setPen(QPen(QColor(255, 196, 60), 2));
+        p.drawEllipse(at, 5, 5);
+    };
+    for (const MeasurePoint& m : measured_)
+        marker(m);
+    std::optional<Vec3> end;
+    if (measured_.size() == 2)
+        end = measured_[1].position;
+    else if (hover_)
+        end = hover_->position;
+    if (!measured_.empty() && end) {
+        const Vec3 start = measured_[0].position, d = *end - start;
+        const QPointF a = project(start), b = project(*end);
+        p.setPen(QPen(QColor(20, 22, 26), 4));
+        p.drawLine(a, b);
+        p.setPen(QPen(QColor(255, 196, 60), 2));
+        p.drawLine(a, b);
+        const QString unit = unitSuffix(doc_.units);
+        const QPointF middle = (a + b) / 2;
+        drawLabel(p, middle + QPointF(0, -16),
+                  QString("%1 %2").arg(lengthText(length(d)), unit));
+        drawLabel(p, middle + QPointF(0, 10),
+                  QString("X %1   Y %2   Z %3")
+                      .arg(lengthText(std::abs(d.x)), lengthText(std::abs(d.y)),
+                           lengthText(std::abs(d.z))));
+    }
+    if (hover_) {
+        marker(*hover_);
+        drawLabel(p, project(hover_->position) + QPointF(0, 24), hover_->kind);
+    }
+}
+
 void Viewport::drawOverlay(QPainter& p)
 {
-    const auto list = handles();
+    // The measuring tool takes over from the editing handles.
+    const auto list = measuring_ ? std::vector<Handle>{} : handles();
     const auto single = singleEditable();
     const bool turning = drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate;
 
-    if (drag_ != Drag::Orbit && drag_ != Drag::Pan)
+    if (!measuring_ && drag_ != Drag::Orbit && drag_ != Drag::Pan)
         drawRotation(p, list);
 
     for (const Handle& h : list) {
@@ -1434,9 +1628,16 @@ void Viewport::drawOverlay(QPainter& p)
     }
 
     p.setOpacity(1.0);
-    if (drag_ != Drag::Orbit && drag_ != Drag::Pan && !turning && hoverAxis_ < 0)
+    if (!measuring_ && drag_ != Drag::Orbit && drag_ != Drag::Pan && drag_ != Drag::Move &&
+        !turning &&
+        hoverAxis_ < 0)
         for (const DimensionLabel& label : dimensionLabels())
             drawLabel(p, label.rect.center(), label.text);
+    p.setPen(QPen(QColor(255, 90, 200), 1.5, Qt::DashLine));
+    for (const SnapGuide& g : guides_)
+        p.drawLine(project(g.from), project(g.to));
+    if (measuring_)
+        drawMeasurement(p);
     if (drag_ == Drag::Box) {
         p.setPen(QPen(kAccent, 1, Qt::DashLine));
         p.setBrush(QColor(32, 132, 255, 30));

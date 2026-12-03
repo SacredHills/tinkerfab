@@ -14,6 +14,8 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- Measure tool (M): distance and X/Y/Z between points, catching corners,
+  midpoints and centres. Dragged objects line up with other objects.
 - Text shapes: solid lettering in any installed font, with editable words, letter
   size and thickness; use it as a hole to engrave.
 - Import: STL and OBJ meshes, STEP solids, and SVG drawings (pulled up 3 mm,

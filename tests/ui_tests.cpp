@@ -299,6 +299,52 @@ TEST_F(Ui, LettersKeepTheirHolesAndCanBeEngraved)
     EXPECT_EQ(loaded.nodes().back()->text, "BOB");
 }
 
+TEST_F(Ui, MeasuringCatchesCornersAndReadsTheDistance)
+{
+    addCube();
+    view().setView(StandardView::Top);
+    window.action("measure")->trigger();
+    EXPECT_TRUE(view().measuring());
+    // A few pixels off still catches the corner.
+    click(view().project({-10, -10, 20}) + QPointF(3, -4));
+    click(view().project({10, 10, 20}) + QPointF(-4, 2));
+    ASSERT_TRUE(view().measuredDistance());
+    EXPECT_NEAR(*view().measuredDistance(), std::hypot(20.0, 20.0), 1e-4);
+    EXPECT_EQ(view().measurePoints()[0].kind, "Corner");
+    EXPECT_NEAR(view().measurePoints()[0].position.z, 20, 1e-4) << "the visible corner";
+    EXPECT_EQ(only()->position.x, 0) << "measuring must not move anything";
+
+    // Changing the scene throws the stale measurement away.
+    QTest::keyClick(&view(), Qt::Key_Right);
+    EXPECT_FALSE(view().measuredDistance());
+    QTest::keyClick(&view(), Qt::Key_Escape);
+    EXPECT_FALSE(view().measuring());
+    EXPECT_FALSE(window.action("measure")->isChecked());
+}
+
+TEST_F(Ui, DraggedObjectsLineUpWithOthersUnlessAltIsHeld)
+{
+    Node wide = makeShape("cube");
+    wide.size = {20.5, 20, 20};
+    doc().add(wide);
+    const auto b = addCube(50, 0);
+    view().setView(StandardView::Top);
+    const QPointF from = view().project({50, 0, 20}), to = view().project({20.9, 0, 20});
+
+    mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    mouse(QEvent::MouseMove, (from + to) / 2, Qt::NoButton, Qt::LeftButton);
+    mouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+    EXPECT_FALSE(view().guides().empty());
+    mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    EXPECT_TRUE(view().guides().empty());
+    EXPECT_NEAR(doc().find(b->id)->position.x, 20.25, 1e-6) << "faces touch exactly";
+
+    window.action("undo")->trigger();
+    view().setSelection({b->id});
+    drag(from, to, Qt::AltModifier);
+    EXPECT_NEAR(doc().find(b->id)->position.x, 21, 1e-6) << "grid only";
+}
+
 TEST_F(Ui, TypingExactValuesChangesTheModel)
 {
     addCube();

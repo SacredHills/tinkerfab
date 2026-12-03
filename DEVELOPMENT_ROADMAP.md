@@ -26,10 +26,12 @@ has tried this and agrees.
 - [x] Solid/hole; union, subtract, intersect with validation and clear errors
 - [x] Group/ungroup, align, distribute, mirror, duplicate, copy/paste
 - [x] Lock, hide, rename; grid snapping; undo/redo
-- [~] Dimension labels (no distance/angle/radius measuring tool)
+- [~] Dimension labels and a distance measuring tool (no angle or radius readout)
 - [~] Mouse customisation (one option: left-drag rotates)
 - [ ] Split by plane or object
-- [ ] Vertex/edge/face/centre/midpoint snapping and snap indicators
+- [~] Measuring snaps to corners, midpoints, circle and face centres; dragging
+      aligns bounding-box edges and centres with guides. Dragging does not snap a
+      vertex to a vertex or face to a tilted face
 - [ ] Reusable components and saved user shapes
 - [ ] Human usability pass on real hardware
 

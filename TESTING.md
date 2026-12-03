@@ -17,7 +17,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
 
 - `core_tests`: primitives, exact volumes, transforms, booleans, grouping, undo,
   align/mirror, picking, project round trip and bad files, STL and STEP export,
-  STL/OBJ/STEP/SVG import.
+  STL/OBJ/STEP/SVG import, snap points.
 - `ui_tests`: drag-and-drop, selection, handles, typed values, units, holes and
   grouping, clipboard, object tree, project opening, autosave, one render check.
 
