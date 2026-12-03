@@ -942,6 +942,21 @@ TEST_F(Ui, AiAppReachesTheOpenWindowThroughTheHelper)
     qunsetenv("TINKERFAB_AI_LINK");
 }
 
+TEST(AiSetup, FindsEveryPlaceClaudeKeepsSettingsOnWindows)
+{
+    QTemporaryDir dir;
+    const QString roaming = dir.filePath("Roaming"), local = dir.filePath("Local");
+    EXPECT_TRUE(windowsClaudeConfigFiles(roaming, local).isEmpty());
+    const QStringList folders{local + "/Claude-Data/claude_pzs8sxrjxfjjc", roaming + "/Claude",
+                              local + "/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"};
+    for (const QString& f : folders)
+        ASSERT_TRUE(QDir().mkpath(f));
+    QStringList expected;
+    for (const QString& f : folders)
+        expected << f + "/claude_desktop_config.json";
+    EXPECT_EQ(windowsClaudeConfigFiles(roaming, local), expected);
+}
+
 TEST(AiSetup, AddsItselfWithoutDisturbingOtherSettings)
 {
     QTemporaryDir dir;

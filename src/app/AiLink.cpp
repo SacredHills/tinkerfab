@@ -793,9 +793,12 @@ Json AiLink::run(const std::string& tool, const Json& arguments)
     // Never reach in while the person is in the middle of something.
     if (busy_ || doc.inInteraction() || QApplication::activeModalWidget() ||
         QApplication::mouseButtons() != Qt::NoButton || view.dimensionEditor())
-        return mcp::textResult("The person is in the middle of something in TinkerFab. "
-                               "Wait a moment and try again.",
-                               true);
+        return mcp::textResult(
+            QApplication::activeModalWidget()
+                ? "A window is open in TinkerFab. Ask the person to close it, then try again."
+                : "The person is in the middle of something in TinkerFab. Wait a moment and "
+                  "try again.",
+            true);
     busy_ = true;
     QString folder = outputFolder;
     if (folder.isEmpty())

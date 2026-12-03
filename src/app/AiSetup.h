@@ -15,9 +15,12 @@ QString helperPath();
 // The settings an AI app needs, as JSON to paste.
 QString setupText();
 
-// Claude Desktop settings files on this computer. Windows can have two: the
-// Microsoft Store style of install keeps its own copy.
+// Claude Desktop settings files on this computer.
 QStringList claudeConfigFiles();
+
+// The same for Windows, given %APPDATA% and %LOCALAPPDATA%. There is more than
+// one place it may be, depending on the version and how it was installed.
+QStringList windowsClaudeConfigFiles(const QString& appData, const QString& localAppData);
 
 // Add TinkerFab to one settings file, leaving everything else in it alone. The
 // old file is kept beside it with ".backup" added.

@@ -58,27 +58,48 @@ QString setupText()
     return QString::fromUtf8(QJsonDocument(all).toJson());
 }
 
-QStringList claudeConfigFiles()
+namespace {
+// The settings file in each of these folders that exists.
+QStringList filesIn(const QStringList& folders)
 {
-    QStringList folders;
-#ifdef Q_OS_WIN
-    folders << qEnvironmentVariable("APPDATA") + "/Claude";
-    const QDir packages(qEnvironmentVariable("LOCALAPPDATA") + "/Packages");
-    for (const QString& p : packages.entryList({"Claude_*"}, QDir::Dirs))
-        folders << packages.filePath(p) + "/LocalCache/Roaming/Claude";
-#else
-    // ~/Library/Application Support on a Mac, ~/.config elsewhere.
-    folders << QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/Claude";
-#ifdef Q_OS_MACOS
-    folders << QDir::homePath() + "/Library/Application Support/Claude";
-#endif
-#endif
     QStringList files;
     for (const QString& folder : folders)
         if (QFileInfo(folder).isDir())
             files << QDir::cleanPath(folder + "/claude_desktop_config.json");
     files.removeDuplicates();
     return files;
+}
+} // namespace
+
+QStringList windowsClaudeConfigFiles(const QString& appData, const QString& localAppData)
+{
+    QStringList folders;
+    // Newer versions: %LOCALAPPDATA%\Claude-Data\claude_<id>
+    const QDir data(localAppData + "/Claude-Data");
+    for (const QString& p : data.entryList({"claude_*"}, QDir::Dirs))
+        folders << data.filePath(p);
+    // The classic place, and the copy a Microsoft Store style install keeps.
+    folders << appData + "/Claude";
+    const QDir packages(localAppData + "/Packages");
+    for (const QString& p : packages.entryList({"Claude_*"}, QDir::Dirs))
+        folders << packages.filePath(p) + "/LocalCache/Roaming/Claude";
+    return filesIn(folders);
+}
+
+QStringList claudeConfigFiles()
+{
+#ifdef Q_OS_WIN
+    return windowsClaudeConfigFiles(qEnvironmentVariable("APPDATA"),
+                                    qEnvironmentVariable("LOCALAPPDATA"));
+#else
+    // ~/Library/Application Support on a Mac, ~/.config elsewhere.
+    QStringList folders{
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/Claude"};
+#ifdef Q_OS_MACOS
+    folders << QDir::homePath() + "/Library/Application Support/Claude";
+#endif
+    return filesIn(folders);
+#endif
 }
 
 Status addToConfig(const QString& path)
