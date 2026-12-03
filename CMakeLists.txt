@@ -39,6 +39,8 @@ add_library(tfcore STATIC
   src/core/ProjectIO.cpp
   src/core/Import.cpp
   src/core/Snapping.cpp
+  src/core/Threads.cpp
+  src/core/Shaping.cpp
   src/core/ThreeMf.cpp
 )
 target_include_directories(tfcore PUBLIC src)
@@ -46,11 +48,13 @@ target_include_directories(tfcore SYSTEM PRIVATE third_party/nanosvg)
 target_include_directories(tfcore SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
 target_link_libraries(tfcore
   PUBLIC TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo
-         TKPrim TKBO TKBool TKFillet TKMesh TKShHealing ${OCCT_EXCHANGE}
+         TKPrim TKBO TKBool TKFillet TKOffset TKMesh TKShHealing ${OCCT_EXCHANGE}
   PRIVATE nlohmann_json::nlohmann_json pugixml::pugixml ZLIB::ZLIB)
 
 add_library(tfapp STATIC
   src/app/Viewport.cpp
+  src/app/AdvancedPanel.cpp
+  src/app/SketchDialog.cpp
   src/app/MainWindow.cpp
   src/app/ShapeLibrary.cpp
   src/app/PropertiesPanel.cpp

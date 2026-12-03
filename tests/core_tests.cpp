@@ -1,3 +1,5 @@
+#include "core/Shaping.h"
+#include "core/Threads.h"
 #include "core/Import.h"
 #include "core/ProjectIO.h"
 #include "core/Snapping.h"
@@ -848,4 +850,187 @@ TEST(Import, StepWithAnAccentedFileName)
     const fs::path file = dir.path / fs::path(u8"pi\u00e8ce.step");
     exportStep({std::make_shared<Node>(makeShape("cube"))}, file);
     EXPECT_NEAR(nodeVolume(importFile(file).node), 8000, 1e-3);
+}
+
+TEST(Threads, ScrewsNutsAndHolesAreWatertightSolidsOfTheRightSize)
+{
+    for (const ThreadPreset& p : threadPresets())
+        for (int type = 0; type < 3; ++type)
+            for (int head = 0; head < 4; ++head) {
+                if (type != 0 && head != 0)
+                    continue;
+                ThreadSpec s;
+                s.type = ThreadSpec::Type(type);
+                s.head = ThreadSpec::Head(head);
+                s.diameter = p.diameter;
+                s.pitch = p.pitch;
+                s.length = p.diameter * 2.5;
+                standardHead(s, p.flats);
+                const Node n = makeThreadNode(s);
+                EXPECT_TRUE(n.model->watertight) << p.name << ' ' << type << ' ' << head;
+                EXPECT_NEAR(worldBounds(n).min.z, 0, 1e-4);
+                EXPECT_EQ(n.hole, type == 2);
+                if (type == 2) {
+                    EXPECT_NEAR(n.size.x, p.diameter + 2 * s.gap, 0.05) << p.name;
+                }
+            }
+}
+
+TEST(Threads, VolumeFitsBetweenCoreAndOuterCylinderAndCombines)
+{
+    ThreadSpec s;
+    s.head = ThreadSpec::Head::None;
+    s.type = ThreadSpec::Type::Hole;
+    s.gap = 0;
+    Node rod = makeThreadNode(s);
+    const double minor = 3 - 0.5413;
+    const double v = nodeVolume(rod);
+    EXPECT_GT(v, kPi * minor * minor * 20);
+    EXPECT_LT(v, kPi * 9 * 20);
+
+    s.leftHand = true;
+    EXPECT_NEAR(nodeVolume(makeThreadNode(s)), v, v * 0.002);
+
+    // Tapping a hole through a block.
+    Document doc;
+    s.leftHand = false;
+    s.length = 14;
+    Node tap = makeThreadNode(s);
+    tap.position.z = 5;
+    const NodeId a = doc.add(shape("box", {0, 0, 5}, {20, 20, 10}));
+    const NodeId b = doc.add(tap);
+    NodeId group = 0;
+    const Status ok = doc.group({a, b}, GroupOp::Combine, &group);
+    ASSERT_TRUE(ok) << ok.message;
+    const double removed = 4000 - nodeVolume(*doc.find(group));
+    EXPECT_GT(removed, kPi * minor * minor * 10);
+    EXPECT_LT(removed, kPi * 9 * 10);
+}
+
+TEST(Threads, ImpossibleSizesAreRefusedAndSettingsSurviveSaving)
+{
+    ThreadSpec s;
+    s.pitch = 5;
+    EXPECT_THROW(makeThreadNode(s), GeometryError);
+    s = {};
+    s.type = ThreadSpec::Type::Nut;
+    s.headWidth = 6;
+    EXPECT_THROW(makeThreadNode(s), GeometryError);
+    s.headWidth = 10;
+    s.length = 5;
+
+    TempDir dir;
+    Document doc, loaded;
+    doc.add(makeThreadNode(s));
+    CameraState camera;
+    ASSERT_TRUE(saveProject(doc, camera, dir.path / "n.cadproj"));
+    ASSERT_TRUE(loadProject(dir.path / "n.cadproj", loaded, camera));
+    ASSERT_TRUE(loaded.nodes()[0]->thread);
+    EXPECT_EQ(*loaded.nodes()[0]->thread, s);
+}
+
+TEST(Shaping, RoundingAndBevellingEdgesRemovesMaterial)
+{
+    const Node cube = shape("cube", {0, 0, 10}, {20, 20, 20});
+    const auto edges = sharpEdges(cube);
+    ASSERT_EQ(edges.size(), 12u);
+    const Node bevel = finishEdges(cube, {edges[0].index}, 4, true);
+    EXPECT_NEAR(nodeVolume(bevel), 8000 - 8 * 20, 1e-3);
+    const Node round = finishEdges(cube, {edges[0].index}, 4, false);
+    EXPECT_NEAR(nodeVolume(round), 8000 - (16 - kPi * 4) * 20, 1e-3);
+    EXPECT_NEAR(worldBounds(round).min.z, 0, 1e-6);
+
+    std::vector<int> all;
+    for (const auto& e : edges)
+        all.push_back(e.index);
+    EXPECT_LT(nodeVolume(finishEdges(cube, all, 3, false)), 8000);
+    EXPECT_THROW(finishEdges(cube, all, 15, false), GeometryError);
+    EXPECT_THROW(finishEdges(cube, {}, 1, false), GeometryError);
+
+    // A cylinder has two rims; its seam is not an edge to the person.
+    EXPECT_EQ(sharpEdges(shape("cylinder", {0, 0, 10}, {20, 20, 20})).size(), 2u);
+}
+
+TEST(Shaping, HollowingLeavesAWallOfTheAskedThickness)
+{
+    const Node cube = shape("cube", {0, 0, 10}, {20, 20, 20});
+    EXPECT_NEAR(nodeVolume(hollowed(cube, 2, OpenSide::Top)), 8000 - 16 * 16 * 18, 1e-2);
+    EXPECT_NEAR(nodeVolume(hollowed(cube, 2, OpenSide::None)), 8000 - 16 * 16 * 16, 1e-2);
+    for (int side = 1; side <= 6; ++side)
+        EXPECT_NEAR(nodeVolume(hollowed(cube, 1, OpenSide(side))), 8000 - 18 * 18 * 19, 1e-2);
+    const Node can = hollowed(shape("cylinder", {0, 0, 10}, {20, 20, 20}), 2, OpenSide::Top);
+    EXPECT_NEAR(nodeVolume(can), kPi * (100 * 20 - 64 * 18), 0.1);
+    EXPECT_THROW(hollowed(cube, 10, OpenSide::Top), GeometryError);
+    EXPECT_THROW(hollowed(shape("sphere", {0, 0, 10}, {20, 20, 20}), 2, OpenSide::Top),
+                 GeometryError);
+}
+
+TEST(Shaping, PatternsPlaceCopiesInRowsAndCircles)
+{
+    const auto cube = std::make_shared<Node>(shape("cube", {0, 0, 10}, {20, 20, 20}));
+    PatternSpec grid;
+    grid.countX = 3;
+    grid.countY = 2;
+    auto copies = patternCopies({cube}, grid);
+    ASSERT_EQ(copies.size(), 5u);
+    EXPECT_NEAR(copies.back().position.x, 60, 1e-9);
+    EXPECT_NEAR(copies.back().position.y, 30, 1e-9);
+
+    PatternSpec circle;
+    circle.circle = true;
+    circle.count = 4;
+    circle.radius = 30;
+    copies = patternCopies({cube}, circle);
+    ASSERT_EQ(copies.size(), 3u);
+    EXPECT_NEAR(copies[1].position.x, -60, 1e-9); // opposite, around (-30, 0)
+    EXPECT_NEAR(std::abs(copies[1].rotation.z), 180, 1e-9);
+
+    grid.countX = 500;
+    EXPECT_THROW(patternCopies({cube}, grid), GeometryError);
+}
+
+TEST(Sketch, ExtrudesWithHolesAndSpins)
+{
+    auto rectangle = [](double x0, double y0, double x1, double y1) {
+        const std::array<std::array<double, 2>, 5> c{
+            {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, {x0, y0}}};
+        Outline o{c[0]};
+        for (int i = 1; i < 5; ++i)
+            for (int k = 1; k <= 3; ++k)
+                o.push_back({c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k / 3,
+                             c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k / 3});
+        return o;
+    };
+    // The same direction for both: even-odd still makes the inner one a hole.
+    const auto frame =
+        makeExtrudedModel({{rectangle(0, 0, 20, 20), rectangle(5, 5, 15, 15)}}, 4, true);
+    EXPECT_NEAR(volume(frame->brep), 300 * 4, 1e-3);
+    const auto ring = makeRevolvedModel({rectangle(10, 0, 12, 5)}, 360);
+    EXPECT_NEAR(volume(ring->brep), kPi * (144 - 100) * 5, 1e-2);
+    EXPECT_NEAR(ring->size.x, 24, 1e-6);
+    EXPECT_NEAR(ring->size.z, 5, 1e-6);
+    const auto half = makeRevolvedModel({rectangle(0, 0, 10, 5)}, 180);
+    EXPECT_NEAR(volume(half->brep), kPi * 100 * 5 / 2, 1e-2);
+    EXPECT_THROW(makeRevolvedModel({rectangle(-5, 0, 5, 5)}, 360), GeometryError);
+}
+
+TEST(Threads, ANutSitsOnItsScrewWithoutTouching)
+{
+    ThreadSpec s;
+    s.head = ThreadSpec::Head::None;
+    s.length = 8;
+    Document doc;
+    const NodeId screw = doc.add(makeThreadNode(s));
+    s.type = ThreadSpec::Type::Nut;
+    s.length = 5;
+    s.headWidth = 10;
+    Node nut = makeThreadNode(s);
+    nut.position.z += 2; // two whole turns up the rod
+    const NodeId id = doc.add(nut);
+    NodeId overlap = 0;
+    const Status met = doc.group({screw, id}, GroupOp::Intersect, &overlap);
+    // The pointed lead-in at the rod's ends may be the only thing in common.
+    if (met) {
+        EXPECT_LT(nodeVolume(*doc.find(overlap)), 0.05);
+    }
 }

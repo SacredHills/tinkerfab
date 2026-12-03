@@ -23,9 +23,15 @@ struct ImportResult {
 using Outline = std::vector<std::array<double, 2>>;
 
 // Pull flat outlines up into one solid. Each group (a letter, say) is filled by
-// the non-zero winding rule; groups that overlap are joined. Y points up.
+// the non-zero winding rule (or even-odd: every outline inside another is a
+// hole); groups that overlap are joined. Y points up.
 std::shared_ptr<const ImportedModel> makeExtrudedModel(
-    const std::vector<std::vector<Outline>>& groups, double thickness);
+    const std::vector<std::vector<Outline>>& groups, double thickness, bool evenOdd = false);
+
+// Spin outlines around the upright axis: x is the distance from it (not negative),
+// y the height. Outlines inside others are holes.
+std::shared_ptr<const ImportedModel> makeRevolvedModel(const std::vector<Outline>& outlines,
+                                                       double degrees);
 
 // STL, OBJ, 3MF, STEP or SVG, chosen by extension. Throws GeometryError.
 ImportResult importFile(const std::filesystem::path& path, const ImportOptions& options = {});

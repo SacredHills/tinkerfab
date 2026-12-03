@@ -120,6 +120,8 @@ void Viewport::setSelection(const Document::Ids& ids)
         return;
     selection_ = ids;
     closeEditor();
+    if (edgeNode_ && (ids.size() != 1 || *ids.begin() != edgeNode_->id))
+        stopEdgePicking();
     emit selectionChanged();
     update();
 }
@@ -130,6 +132,9 @@ void Viewport::pruneSelection()
         measured_.clear();
         hover_.reset();
     }
+    // Edge numbers mean nothing once the object has changed.
+    if (edgeNode_ && doc_.find(edgeNode_->id) != edgeNode_)
+        stopEdgePicking();
     Document::Ids kept;
     for (NodeId id : selection_)
         if (const auto n = doc_.find(id); n && n->visible)
@@ -758,10 +763,96 @@ void Viewport::setCutPlane(std::optional<std::pair<int, double>> plane)
     update();
 }
 
+void Viewport::startEdgePicking(NodeId id)
+{
+    const NodePtr node = doc_.find(id);
+    if (!node || node->locked)
+        throw GeometryError("Unlock the object before changing its edges.");
+    auto lines = sharpEdges(*node);
+    if (lines.empty())
+        throw GeometryError("This shape has no sharp edges.");
+    setMeasuring(false);
+    finishDrag(true);
+    closeEditor();
+    edgeNode_ = node;
+    edgeLines_ = std::move(lines);
+    picked_.clear();
+    hoverEdge_ = 0;
+    hoverAxis_ = -1;
+    setCursor(Qt::PointingHandCursor);
+    emit edgesChanged();
+    update();
+}
+
+void Viewport::stopEdgePicking()
+{
+    if (!edgeNode_)
+        return;
+    edgeNode_.reset();
+    edgeLines_.clear();
+    picked_.clear();
+    setCursor(Qt::ArrowCursor);
+    emit edgesChanged();
+    update();
+}
+
+void Viewport::pickAllEdges()
+{
+    for (const EdgeLine& e : edgeLines_)
+        picked_.insert(e.index);
+    emit edgesChanged();
+    update();
+}
+
+int Viewport::edgeAt(const QPointF& screen) const
+{
+    // Of the edges under the cursor, the nearest to the eye wins.
+    const Vec3 towards = eyeDirection();
+    int best = 0;
+    double bestScore = 1e18;
+    for (const EdgeLine& e : edgeLines_)
+        for (std::size_t i = 1; i < e.points.size(); ++i) {
+            const QPointF a = project(e.points[i - 1]), b = project(e.points[i]), d = b - a;
+            const double len = QPointF::dotProduct(d, d);
+            const double t =
+                len > 0 ? std::clamp(QPointF::dotProduct(screen - a, d) / len, 0.0, 1.0) : 0;
+            const double away = QLineF(screen, a + d * t).length();
+            if (away > 9)
+                continue;
+            const Vec3 at = e.points[i - 1] + (e.points[i] - e.points[i - 1]) * t;
+            const double depth = -dot(at - camera_.target, towards);
+            // A few pixels of aim count for more than any difference in depth.
+            const double score = std::floor(away / 4) * 1e9 + depth;
+            if (score < bestScore) {
+                bestScore = score;
+                best = e.index;
+            }
+        }
+    return best;
+}
+
+void Viewport::drawEdgePicking(QPainter& p)
+{
+    p.setBrush(Qt::NoBrush);
+    for (const EdgeLine& e : edgeLines_) {
+        const bool picked = picked_.count(e.index) > 0, hover = e.index == hoverEdge_;
+        QPolygonF line;
+        for (const Vec3& v : e.points)
+            line << project(v);
+        const QColor colour = picked  ? QColor(255, 170, 40)
+                              : hover ? QColor(255, 255, 255)
+                                      : QColor(90, 220, 255, 150);
+        p.setPen(QPen(colour, picked ? 4.5 : hover ? 3.5 : 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawPolyline(line);
+    }
+}
+
 void Viewport::setMeasuring(bool on)
 {
     if (on == measuring_)
         return;
+    if (on)
+        stopEdgePicking();
     finishDrag(true);
     closeEditor();
     measuring_ = on;
@@ -1009,6 +1100,15 @@ void Viewport::mousePressEvent(QMouseEvent* e)
     closeEditor();
     if (e->button() != Qt::LeftButton || clickNavCube(pressPos_))
         return;
+    if (edgeNode_) {
+        if (const int edge = edgeAt(pressPos_)) {
+            if (!picked_.erase(edge))
+                picked_.insert(edge);
+            emit edgesChanged();
+            update();
+        }
+        return;
+    }
     if (measuring_) {
         if (measured_.size() == 2)
             measured_.clear();
@@ -1116,6 +1216,11 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
         finishDrag(false);
     switch (drag_) {
     case Drag::None: {
+        if (edgeNode_) {
+            hoverEdge_ = edgeAt(pos);
+            update();
+            return;
+        }
         if (measuring_) {
             hover_ = snapAt(pos);
             setCursor(Qt::CrossCursor);
@@ -1214,6 +1319,8 @@ void Viewport::keyPressEvent(QKeyEvent* e)
     if (e->key() == Qt::Key_Escape) {
         if (drag_ != Drag::None)
             finishDrag(true);
+        else if (edgeNode_)
+            stopEdgePicking();
         else if (measuring_ && !measured_.empty()) {
             measured_.clear();
             update();
@@ -1586,11 +1693,12 @@ void Viewport::drawMeasurement(QPainter& p)
 void Viewport::drawOverlay(QPainter& p)
 {
     // The measuring tool takes over from the editing handles.
-    const auto list = measuring_ ? std::vector<Handle>{} : handles();
+    const bool editing = !measuring_ && !edgeNode_;
+    const auto list = editing ? handles() : std::vector<Handle>{};
     const auto single = singleEditable();
     const bool turning = drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate;
 
-    if (!measuring_ && drag_ != Drag::Orbit && drag_ != Drag::Pan)
+    if (editing && drag_ != Drag::Orbit && drag_ != Drag::Pan)
         drawRotation(p, list);
 
     for (const Handle& h : list) {
@@ -1634,7 +1742,7 @@ void Viewport::drawOverlay(QPainter& p)
     }
 
     p.setOpacity(1.0);
-    if (!measuring_ && drag_ != Drag::Orbit && drag_ != Drag::Pan && drag_ != Drag::Move &&
+    if (editing && drag_ != Drag::Orbit && drag_ != Drag::Pan && drag_ != Drag::Move &&
         !turning &&
         hoverAxis_ < 0)
         for (const DimensionLabel& label : dimensionLabels())
@@ -1671,6 +1779,8 @@ void Viewport::drawOverlay(QPainter& p)
         p.drawLine(project(g.from), project(g.to));
     if (measuring_)
         drawMeasurement(p);
+    if (edgeNode_)
+        drawEdgePicking(p);
     if (drag_ == Drag::Box) {
         p.setPen(QPen(kAccent, 1, Qt::DashLine));
         p.setBrush(QColor(32, 132, 255, 30));

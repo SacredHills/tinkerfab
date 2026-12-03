@@ -1,5 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/TextShape.h"
+#include "core/Shaping.h"
+#include "core/Threads.h"
 #include "core/Import.h"
 #include "core/ThreeMf.h"
 #include "app/Theme.h"
@@ -47,6 +49,9 @@ int main(int argc, char** argv)
             probe.document().add(tf::importFile(out / "smoke.step").node);
             tf::export3mf(probe.document().nodes(), out / "smoke.3mf");
             tf::exportObj(probe.document().nodes(), out / "smoke.obj");
+            // The newer tools need their own kernel libraries: exercise them.
+            tf::hollowed(tf::makeShape("cube"), 2, tf::OpenSide::Top);
+            tf::makeThreadNode(tf::ThreadSpec{});
             if (QApplication::windowIcon().pixmap(32, 32).isNull())
                 throw std::runtime_error("the application icon is missing");
             probe.document().add(tf::importFile(out / "smoke.3mf").node);

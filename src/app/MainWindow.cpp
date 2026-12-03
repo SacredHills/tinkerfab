@@ -2,7 +2,9 @@
 
 #include "app/Icons.h"
 #include "app/ObjectTree.h"
+#include "app/AdvancedPanel.h"
 #include "app/PropertiesPanel.h"
+#include "app/SketchDialog.h"
 #include "app/ShapeLibrary.h"
 
 #include <QApplication>
@@ -59,6 +61,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
 
     library_ = new ShapeLibrary;
     properties_ = new PropertiesPanel(doc_, *viewport_);
+    advanced_ = new AdvancedPanel(doc_, *viewport_);
     tree_ = new ObjectTree(doc_, *viewport_);
     auto dock = [this](const QString& title, const char* name, QWidget* w, Qt::DockWidgetArea area) {
         auto* d = new QDockWidget(title, this);
@@ -70,6 +73,15 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     };
     auto* libraryDock = dock("Shapes", "shapes", library_, Qt::LeftDockWidgetArea);
     auto* propertiesDock = dock("Properties", "properties", properties_, Qt::RightDockWidgetArea);
+    auto* advancedDock = dock("Advanced", "advanced", advanced_, Qt::RightDockWidgetArea);
+    tabifyDockWidget(propertiesDock, advancedDock);
+    setTabPosition(Qt::RightDockWidgetArea, QTabWidget::North);
+    propertiesDock->raise();
+    connect(advanced_, &AdvancedPanel::sketchRequested, this, &MainWindow::sketch);
+    connect(advancedDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (!visible)
+            viewport_->stopEdgePicking();
+    });
     treeDock_ = dock("Objects", "objects", tree_, Qt::RightDockWidgetArea);
     treeDock_->hide();
     resizeDocks({libraryDock, propertiesDock}, {215, 260}, Qt::Horizontal);
@@ -78,7 +90,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     createActions();
     auto* view = menuBar()->actions().value(2)->menu();
     view->addSeparator();
-    for (QDockWidget* d : {libraryDock, propertiesDock, treeDock_})
+    for (QDockWidget* d : {libraryDock, propertiesDock, advancedDock, treeDock_})
         view->addAction(d->toggleViewAction());
 
     unitsBox_ = new QComboBox;
@@ -105,6 +117,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     connect(unitsBox_, &QComboBox::activated, this, [this](int i) {
         doc_.units = Units(i);
         properties_->refresh();
+        advanced_->refresh();
         viewport_->update();
     });
     connect(snapBox_, &QComboBox::activated, this,
@@ -114,6 +127,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     connect(library_, &ShapeLibrary::shapeActivated, viewport_, &Viewport::addShape);
     connect(viewport_, &Viewport::selectionChanged, this, [this] {
         properties_->refresh();
+        advanced_->refresh();
         tree_->syncSelection();
         updateActions();
     });
@@ -322,6 +336,8 @@ void MainWindow::createActions()
             "Measure: press M or the ruler button, then click two points. Esc finishes.\n"
             "Dragged objects line up with others (hold Alt to stop that).\n\n"
             "Import: File menu, the toolbar, or drop an STL, OBJ, 3MF, STEP or SVG file on the window\n\n"
+            "Advanced tab (next to Properties): round edges, hollow out, patterns, "
+            "screws and nuts, sketching\n\n"
             "Split: select, press the Split button or Ctrl+K, choose where to cut\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
@@ -365,6 +381,8 @@ void MainWindow::documentChanged()
 {
     viewport_->pruneSelection();
     properties_->refresh();
+    if (!doc_.inInteraction())
+        advanced_->refresh();
     if (!doc_.inInteraction())
         tree_->refresh();
     {
@@ -493,6 +511,19 @@ void MainWindow::splitSelection(int axis, double at)
         viewport_->setSelection({upper.begin(), upper.end()});
         viewport_->showMessage("Cut in two. Drag the selected piece away to see the faces.");
     }
+}
+
+void MainWindow::sketch()
+{
+    viewport_->stopEdgePicking();
+    SketchDialog dialog(doc_.units, this);
+    if (dialog.exec() != QDialog::Accepted || !dialog.result())
+        return;
+    Node n = *dialog.result();
+    const Vec3 middle = viewport_->camera().target;
+    n.position.x = std::round(middle.x);
+    n.position.y = std::round(middle.y);
+    viewport_->setSelection({doc_.add(std::move(n))});
 }
 
 void MainWindow::splitDialog()

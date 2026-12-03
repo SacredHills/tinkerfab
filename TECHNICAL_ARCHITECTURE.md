@@ -36,6 +36,14 @@ cached per node, keyed on the parameters that affect local geometry; moving or
 rotating reuses them. Tessellations of modelled shapes are for display, picking
 and STL only; their B-Rep is never replaced by a mesh.
 
+## Shaping and threads
+
+`Shaping.cpp` (fillet, chamfer, shell, patterns) works on the exact B-Rep and bakes
+the result into an Imported node. `Threads.cpp` builds screws and nuts directly as
+watertight triangle meshes (rings at shared angles), which is far more robust than
+helical B-Rep booleans; their settings are kept on the node so they can be rebuilt.
+STEP export of a thread is therefore faceted.
+
 ## Import
 
 `Import.cpp` reads STL/OBJ (own parsers), STEP (OCCT) and SVG (NanoSVG, then exact

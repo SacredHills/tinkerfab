@@ -24,6 +24,8 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
   triangles; detailed ones take several seconds (in the
   background, with Cancel)
 - Split objects with a flat cut
+- Advanced tools: round or bevel edges, hollow out, patterns, screws, nuts and
+  threaded holes, sketch then extrude or spin
 - Export STL (binary or text), 3MF, OBJ and STEP
 
 ## Download for Windows (64-bit)

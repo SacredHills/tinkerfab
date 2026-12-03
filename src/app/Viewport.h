@@ -1,5 +1,6 @@
 #pragma once
 #include "core/ProjectIO.h"
+#include "core/Shaping.h"
 #include "core/Snapping.h"
 
 #include <QMatrix4x4>
@@ -12,6 +13,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 
 class QLineEdit;
 class QPainter;
@@ -83,6 +85,14 @@ public:
     const std::vector<MeasurePoint>& measurePoints() const { return measured_; }
     std::optional<double> measuredDistance() const;
     const std::vector<SnapGuide>& guides() const { return guides_; }
+    // Choosing edges of one object to round. Throws GeometryError if it has none.
+    void startEdgePicking(NodeId id);
+    void stopEdgePicking();
+    bool pickingEdges() const { return edgeNode_ != nullptr; }
+    NodeId edgeNode() const { return edgeNode_ ? edgeNode_->id : 0; }
+    const std::vector<EdgeLine>& edgeLines() const { return edgeLines_; }
+    std::vector<int> pickedEdges() const { return {picked_.begin(), picked_.end()}; }
+    void pickAllEdges();
     // Preview of a cut across the selection: the plane `axis` = `at`.
     void setCutPlane(std::optional<std::pair<int, double>> plane);
     // Add a library shape at the centre of the view.
@@ -108,6 +118,7 @@ signals:
     void cameraChanged();
     void message(const QString& text);
     void measuringChanged(bool on);
+    void edgesChanged();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -193,6 +204,14 @@ private:
     std::vector<Bounds> otherBounds_;
     std::vector<SnapGuide> guides_;
 
+    // The edge under the cursor, or 0.
+    int edgeAt(const QPointF& screen) const;
+    void drawEdgePicking(QPainter& p);
+
+    NodePtr edgeNode_; // as it was when picking started
+    std::vector<EdgeLine> edgeLines_;
+    std::set<int> picked_;
+    int hoverEdge_ = 0;
     std::optional<std::pair<int, double>> cutPlane_;
     bool measuring_ = false;
     std::vector<MeasurePoint> measured_; // none, one or two

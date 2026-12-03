@@ -1,4 +1,5 @@
 #include "core/ProjectIO.h"
+#include "core/Threads.h"
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -155,6 +156,14 @@ json write(const Node& n)
         j["wall"] = n.wall;
         if (n.model)
             j["model"] = writeModel(*n.model);
+        if (n.thread) {
+            const ThreadSpec& t = *n.thread;
+            j["thread"] = {{"type", int(t.type)},     {"diameter", t.diameter},
+                           {"pitch", t.pitch},        {"length", t.length},
+                           {"head", int(t.head)},     {"headWidth", t.headWidth},
+                           {"headHeight", t.headHeight}, {"gap", t.gap},
+                           {"leftHand", t.leftHand}};
+        }
         if (!n.text.empty()) {
             j["text"] = n.text;
             j["font"] = n.font;
@@ -197,6 +206,23 @@ std::shared_ptr<Node> read(const json& j, int depth)
         n->wall = j.value("wall", 2.0);
         if (n->kind == ShapeKind::Imported)
             n->model = readModel(j.at("model"));
+        if (j.contains("thread")) {
+            const json& v = j.at("thread");
+            ThreadSpec t;
+            const int type = v.at("type").get<int>(), head = v.at("head").get<int>();
+            if (type < 0 || type > 2 || head < 0 || head > 3)
+                throw GeometryError("unknown thread type");
+            t.type = ThreadSpec::Type(type);
+            t.head = ThreadSpec::Head(head);
+            t.diameter = v.at("diameter").get<double>();
+            t.pitch = v.at("pitch").get<double>();
+            t.length = v.at("length").get<double>();
+            t.headWidth = v.at("headWidth").get<double>();
+            t.headHeight = v.at("headHeight").get<double>();
+            t.gap = v.at("gap").get<double>();
+            t.leftHand = v.at("leftHand").get<bool>();
+            n->thread = std::make_shared<const ThreadSpec>(t);
+        }
         n->text = j.value("text", "");
         n->font = j.value("font", "");
         n->bold = j.value("bold", false);

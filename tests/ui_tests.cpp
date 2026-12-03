@@ -3,12 +3,16 @@
 #include "core/ProjectIO.h"
 #include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
+#include "app/AdvancedPanel.h"
 #include "app/PropertiesPanel.h"
+#include "app/SketchDialog.h"
 #include "app/ShapeLibrary.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QSpinBox>
+#include <QPushButton>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -417,6 +421,96 @@ TEST_F(Ui, SplitDialogCutsTheSelectionWhereAsked)
     EXPECT_NEAR(worldBounds(*doc().nodes()[0]).max.z, 5, 1e-6);
     EXPECT_NEAR(worldBounds(*doc().nodes()[1]).min.z, 5, 1e-6);
     EXPECT_EQ(view().selection(), (Document::Ids{doc().nodes()[1]->id}));
+}
+
+TEST_F(Ui, ClickingAnEdgeAndApplyingRoundsOnlyThatEdge)
+{
+    addCube();
+    auto* advanced = &window.advanced();
+    advanced->findChild<QPushButton*>("pickEdges")->click();
+    ASSERT_TRUE(view().pickingEdges());
+    EXPECT_TRUE(view().handles().empty() || view().pickingEdges());
+    ASSERT_EQ(view().edgeLines().size(), 12u);
+    // The middle of a top edge, which nothing can hide.
+    const EdgeLine* top = nullptr;
+    for (const EdgeLine& e : view().edgeLines())
+        if (e.points.front().z > 19 && e.points.back().z > 19)
+            top = &e;
+    ASSERT_TRUE(top);
+    click(view().project((top->points.front() + top->points.back()) * 0.5));
+    ASSERT_EQ(view().pickedEdges(), (std::vector<int>{top->index}));
+    advanced->findChild<QComboBox*>("edgeStyle")->setCurrentIndex(1);
+    auto* size = advanced->findChild<QDoubleSpinBox*>("edgeSize");
+    size->setValue(4);
+    advanced->findChild<QPushButton*>("applyEdges")->click();
+    EXPECT_FALSE(view().pickingEdges()) << "the object changed";
+    EXPECT_NEAR(volume(worldShape(*only())), 8000 - 8 * 20, 1e-3);
+    doc().undo();
+    EXPECT_NEAR(volume(worldShape(*only())), 8000, 1e-6);
+}
+
+TEST_F(Ui, HollowAndPatternButtonsWork)
+{
+    addCube();
+    window.advanced().findChild<QPushButton*>("hollow")->click();
+    EXPECT_NEAR(volume(worldShape(*only())), 8000 - 16 * 16 * 18, 1e-2);
+    window.advanced().findChild<QSpinBox*>("countX")->setValue(4);
+    window.advanced().findChild<QPushButton*>("repeat")->click();
+    EXPECT_EQ(doc().nodes().size(), 4u);
+    EXPECT_EQ(view().selection().size(), 4u);
+    doc().undo();
+    EXPECT_EQ(doc().nodes().size(), 1u);
+}
+
+TEST_F(Ui, ScrewsAreMadeFromPresetsAndCanBeEdited)
+{
+    auto& panel = window.advanced();
+    auto* preset = panel.findChild<QComboBox*>("threadPreset");
+    preset->setCurrentText("M8");
+    emit preset->activated(preset->currentIndex());
+    EXPECT_NEAR(panel.threadSpec().pitch, 1.25, 1e-9);
+    EXPECT_NEAR(panel.threadSpec().headWidth, 13, 1e-9);
+    panel.findChild<QPushButton*>("addThread")->click();
+    ASSERT_TRUE(only()->thread);
+    EXPECT_NEAR(only()->size.z, 20 + 8 * 0.65, 1e-3);
+
+    panel.findChild<QDoubleSpinBox*>("threadLength")->setValue(30);
+    panel.findChild<QPushButton*>("updateThread")->click();
+    EXPECT_NEAR(only()->size.z, 30 + 8 * 0.65, 1e-3);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-3);
+
+    // Inches show inches, and keep the same real size.
+    doc().units = Units::Inches;
+    panel.refresh();
+    EXPECT_NEAR(panel.findChild<QDoubleSpinBox*>("threadLength")->value(), 30 / 25.4, 1e-3);
+    EXPECT_NEAR(panel.threadSpec().length, 30, 1e-9);
+}
+
+TEST_F(Ui, DrawingInTheSketchWindowMakesASolid)
+{
+    QTimer::singleShot(150, [&] {
+        auto* dialog = window.findChild<SketchDialog*>("sketch");
+        ASSERT_TRUE(dialog);
+        SketchCanvas& canvas = dialog->canvas();
+        auto press = [&](const QPointF& mm) {
+            const QPointF at = canvas.toScreen(mm);
+            for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, at, canvas.mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                              Qt::NoModifier);
+                QApplication::sendEvent(&canvas, &e);
+            }
+        };
+        dialog->accept(); // nothing drawn yet: stays open
+        EXPECT_TRUE(dialog->isVisible());
+        for (const QPointF p : {QPointF(0, 0), QPointF(30, 0), QPointF(30, 20), QPointF(0, 20),
+                                QPointF(0, 0)})
+            press(p);
+        dialog->accept();
+    });
+    window.sketch();
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    EXPECT_NEAR(volume(worldShape(*only())), 30 * 20 * 10, 1e-3);
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

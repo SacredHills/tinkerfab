@@ -15,6 +15,7 @@ class QMenu;
 
 namespace tf {
 
+class AdvancedPanel;
 class ObjectTree;
 class PropertiesPanel;
 class ShapeLibrary;
@@ -29,6 +30,9 @@ public:
     Document& document() { return doc_; }
     Viewport& viewport() { return *viewport_; }
     PropertiesPanel& properties() { return *properties_; }
+    AdvancedPanel& advanced() { return *advanced_; }
+    // Open the drawing window and add what is drawn.
+    void sketch();
     ObjectTree& objectTree() { return *tree_; }
     ShapeLibrary& library() { return *library_; }
     QAction* action(const QString& name) const;
@@ -84,6 +88,7 @@ private:
     bool grouping_ = false;
     Viewport* viewport_;
     PropertiesPanel* properties_;
+    AdvancedPanel* advanced_;
     ShapeLibrary* library_;
     ObjectTree* tree_;
     QDockWidget* treeDock_;

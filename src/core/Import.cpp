@@ -7,6 +7,8 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Builder.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -323,7 +325,10 @@ void extrude(const std::vector<Contour>& contours, bool evenOdd, double height,
             ++skipped; // usually an outline that crosses itself
             continue;
         }
-        solids.Append(BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, height)).Shape());
+        if (height > 0)
+            solids.Append(BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, height)).Shape());
+        else
+            solids.Append(face.Face());
     }
 }
 
@@ -404,7 +409,7 @@ std::string extension(const std::filesystem::path& path)
 } // namespace
 
 std::shared_ptr<const ImportedModel> makeExtrudedModel(
-    const std::vector<std::vector<Outline>>& groups, double thickness)
+    const std::vector<std::vector<Outline>>& groups, double thickness, bool evenOdd)
 {
     try {
         TopTools_ListOfShape solids;
@@ -414,7 +419,7 @@ std::shared_ptr<const ImportedModel> makeExtrudedModel(
             for (const Outline& outline : group)
                 if (auto c = contour(outline))
                     contours.push_back(std::move(*c));
-            extrude(contours, false, thickness, solids, skipped);
+            extrude(contours, evenOdd, thickness, solids, skipped);
         }
         // Dropping part of a word silently would be worse than refusing it.
         if (skipped)
@@ -424,6 +429,47 @@ std::shared_ptr<const ImportedModel> makeExtrudedModel(
         return joined(solids);
     } catch (const Standard_Failure&) {
         throw GeometryError("The geometry kernel could not build these outlines.");
+    }
+}
+
+std::shared_ptr<const ImportedModel> makeRevolvedModel(const std::vector<Outline>& outlines,
+                                                       double degrees)
+{
+    if (!std::isfinite(degrees) || degrees < 1 || degrees > 360)
+        throw GeometryError("The spin angle must be between 1 and 360 degrees.");
+    try {
+        std::vector<Contour> contours;
+        for (const Outline& outline : outlines) {
+            for (const auto& p : outline)
+                if (p[0] < -1e-6)
+                    throw GeometryError("Keep the drawing to the right of the spin line.");
+            if (auto c = contour(outline))
+                contours.push_back(std::move(*c));
+        }
+        TopTools_ListOfShape faces, solids;
+        int skipped = 0;
+        extrude(contours, true, 0, faces, skipped); // a height of 0 leaves faces
+        if (skipped)
+            throw GeometryError("Some of these outlines cross themselves.");
+        if (faces.IsEmpty())
+            throw GeometryError("There is nothing to draw.");
+        // Stand the drawing up, so its height is the scene's Z.
+        gp_Trsf stand;
+        stand.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), kPi / 2);
+        for (const TopoDS_Shape& face : faces) {
+            const TopoDS_Shape upright = BRepBuilderAPI_Transform(face, stand, true).Shape();
+            const gp_Ax1 axis(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+            TopoDS_Shape solid =
+                degrees >= 360 - 1e-9
+                    ? BRepPrimAPI_MakeRevol(upright, axis).Shape()
+                    : BRepPrimAPI_MakeRevol(upright, axis, degrees * kPi / 180).Shape();
+            if (volume(solid) < 1e-6 || !isValidSolid(solid))
+                throw GeometryError("That drawing does not spin into a solid.");
+            solids.Append(solid);
+        }
+        return joined(solids);
+    } catch (const Standard_Failure&) {
+        throw GeometryError("That drawing does not spin into a solid.");
     }
 }
 

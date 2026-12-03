@@ -21,6 +21,7 @@ struct Color {
 
 struct GeometryCache; // defined in Geometry.cpp
 struct ImportedModel; // defined in Geometry.h
+struct ThreadSpec;    // defined in Threads.h
 
 // One object in the scene. Nodes are treated as immutable once they are in a
 // Document, so undo snapshots can share them.
@@ -49,6 +50,9 @@ struct Node {
     // Set for text objects (an Imported model generated from these).
     std::string text, font;
     bool bold = false;
+
+    // Set for screws, nuts and threaded holes (an Imported model made from it).
+    std::shared_ptr<const ThreadSpec> thread;
 
     GroupOp op = GroupOp::Combine;
     std::vector<std::shared_ptr<const Node>> children; // in group-local coordinates

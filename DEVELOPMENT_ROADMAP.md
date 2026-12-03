@@ -56,8 +56,12 @@ has tried this and agrees.
 - [ ] Wall thickness, overhangs, volume/area/weight display, orientation tools
 
 ## Phase 5: Advanced modeling
-- [ ] Sketcher and constraints (needs a constraint solver; evaluate licences)
-- [ ] Extrude, revolve, sweep, loft, fillet, chamfer, shell, draft, patterns
+- [~] Sketching: lines, smooth points, rectangles and circles; no constraints, no
+      re-editing a sketch (constraints need a solver; evaluate licences)
+- [~] Extrude, revolve, fillet, chamfer, shell, grid and circle patterns (results
+      are baked solids; no sweep, loft or draft)
+- [x] Screws, nuts and threaded holes (60 degree thread, built as triangle meshes;
+      fit gap not yet verified with test prints)
 - [ ] Workplanes
 - [~] Text shapes (single line, installed fonts); no mechanical or architectural
       shapes yet
