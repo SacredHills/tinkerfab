@@ -10,7 +10,7 @@
 class QAction;
 class QProgressDialog;
 class QComboBox;
-class QDockWidget;
+class QTabWidget;
 class QMenu;
 
 namespace tf {
@@ -91,7 +91,7 @@ private:
     AdvancedPanel* advanced_;
     ShapeLibrary* library_;
     ObjectTree* tree_;
-    QDockWidget* treeDock_;
+    QTabWidget* tabs_;
     QComboBox* unitsBox_;
     QComboBox* snapBox_;
     Document::Nodes clipboard_;

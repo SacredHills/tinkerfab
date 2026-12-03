@@ -49,6 +49,14 @@ void applyTheme(QApplication& app)
         QMenu::item:selected { background: #3d8bd6; color: white; }
         QMenu::item:disabled { color: #7a828e; }
         QDockWidget::title { background: #394047; padding: 6px 8px; border-bottom: 1px solid #1c1f24; }
+        QTabWidget#sideTabs::pane { border: none; border-top: 1px solid #1c1f24; }
+        QTabWidget#sideTabs QTabBar::tab {
+            background: #2d3238; color: #aab4c2; padding: 8px 10px;
+            border: none; border-bottom: 3px solid transparent;
+        }
+        QTabWidget#sideTabs QTabBar::tab:selected {
+            background: #394047; color: white; border-bottom-color: #3d8bd6;
+        }
         QPushButton {
             background: #3a4048; border: 1px solid #555d68; border-radius: 5px; padding: 4px 10px;
         }

@@ -66,13 +66,11 @@ int main(int argc, char** argv)
     tf::MainWindow window(
         QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
             .filePath("recovery"));
-    // Open at the size and layout it was left in.
+    // Open at the size it was left in.
     window.resize(1280, 800);
     window.restoreGeometry(QSettings().value("window/geometry").toByteArray());
-    window.restoreState(QSettings().value("window/state").toByteArray());
     QObject::connect(&app, &QApplication::aboutToQuit, &window, [&window] {
         QSettings().setValue("window/geometry", window.saveGeometry());
-        QSettings().setValue("window/state", window.saveState());
     });
     window.show();
 

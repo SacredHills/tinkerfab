@@ -16,6 +16,7 @@ export. Windows installer and portable zip built by CI.
   above the ground is set with the up arrow or "Z (bottom)".
 - Advanced tab: round or bevel chosen edges, hollow out, row/grid and circle
   patterns, screws, nuts and threaded holes, and sketches that extrude or spin.
+- Side panels are fixed in place, with Properties and Advanced as tabs.
 - Split tool: cut objects with a flat plane, with a preview.
 - OBJ export. Application icon, About box, recent projects, remembered window.
 - 3MF import and export (several objects, names and colours on export).

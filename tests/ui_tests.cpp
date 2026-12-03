@@ -11,6 +11,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QTabWidget>
+#include <QDockWidget>
 #include <QSpinBox>
 #include <QPushButton>
 #include <QComboBox>
@@ -628,6 +630,27 @@ TEST_F(Ui, ObjectTreeStaysInStepWithTheViewport)
     QApplication::processEvents();
     EXPECT_FALSE(doc().nodes()[0]->visible);
     EXPECT_TRUE(view().selection().empty());
+}
+
+TEST_F(Ui, SidePanelsAreFixedTabs)
+{
+    for (QDockWidget* d : window.findChildren<QDockWidget*>())
+        EXPECT_EQ(d->features(), QDockWidget::NoDockWidgetFeatures) << d->objectName().toStdString();
+    auto* tabs = window.findChild<QTabWidget*>("sideTabs");
+    ASSERT_TRUE(tabs);
+    EXPECT_EQ(tabs->tabText(0), "Properties");
+    EXPECT_EQ(tabs->tabText(1), "Advanced");
+    EXPECT_FALSE(tabs->isTabVisible(2));
+    window.action("objectsList")->trigger();
+    EXPECT_EQ(tabs->currentWidget(), &window.objectTree());
+
+    // Leaving the Advanced tab ends edge picking.
+    addCube();
+    tabs->setCurrentIndex(1);
+    window.advanced().findChild<QPushButton*>("pickEdges")->click();
+    ASSERT_TRUE(view().pickingEdges());
+    tabs->setCurrentIndex(0);
+    EXPECT_FALSE(view().pickingEdges());
 }
 
 TEST_F(Ui, UndoDuringADragStopsTheDrag)

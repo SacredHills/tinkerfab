@@ -14,6 +14,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -63,35 +65,42 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     properties_ = new PropertiesPanel(doc_, *viewport_);
     advanced_ = new AdvancedPanel(doc_, *viewport_);
     tree_ = new ObjectTree(doc_, *viewport_);
+    // The panels are fixed in place: they cannot be dragged, floated or closed.
     auto dock = [this](const QString& title, const char* name, QWidget* w, Qt::DockWidgetArea area) {
         auto* d = new QDockWidget(title, this);
         d->setObjectName(name);
         d->setWidget(w);
-        d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);
+        d->setFeatures(QDockWidget::NoDockWidgetFeatures);
         addDockWidget(area, d);
         return d;
     };
-    auto* libraryDock = dock("Shapes", "shapes", library_, Qt::LeftDockWidgetArea);
-    auto* propertiesDock = dock("Properties", "properties", properties_, Qt::RightDockWidgetArea);
-    auto* advancedDock = dock("Advanced", "advanced", advanced_, Qt::RightDockWidgetArea);
-    tabifyDockWidget(propertiesDock, advancedDock);
-    setTabPosition(Qt::RightDockWidgetArea, QTabWidget::North);
-    propertiesDock->raise();
+    library_->setFixedWidth(215);
+    dock("Shapes", "shapes", library_, Qt::LeftDockWidgetArea);
+    tabs_ = new QTabWidget;
+    tabs_->setObjectName("sideTabs");
+    tabs_->setDocumentMode(true);
+    tabs_->tabBar()->setExpanding(true);
+    tabs_->setFixedWidth(290);
+    tabs_->addTab(properties_, "Properties");
+    tabs_->addTab(advanced_, "Advanced");
+    tabs_->addTab(tree_, "Objects");
+    tabs_->setTabVisible(tabs_->indexOf(tree_), false); // View menu shows it
+    // The tabs are the heading, so the panel needs no title bar of its own.
+    dock("Side panel", "side", tabs_, Qt::RightDockWidgetArea)->setTitleBarWidget(new QWidget);
     connect(advanced_, &AdvancedPanel::sketchRequested, this, &MainWindow::sketch);
-    connect(advancedDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
-        if (!visible)
-            viewport_->stopEdgePicking();
-    });
-    treeDock_ = dock("Objects", "objects", tree_, Qt::RightDockWidgetArea);
-    treeDock_->hide();
-    resizeDocks({libraryDock, propertiesDock}, {215, 260}, Qt::Horizontal);
 
     setAcceptDrops(true);
     createActions();
     auto* view = menuBar()->actions().value(2)->menu();
     view->addSeparator();
-    for (QDockWidget* d : {libraryDock, propertiesDock, advancedDock, treeDock_})
-        view->addAction(d->toggleViewAction());
+    auto* objectsAction = view->addAction("Objects list");
+    objectsAction->setObjectName("objectsList");
+    objectsAction->setCheckable(true);
+    connect(objectsAction, &QAction::toggled, this, [this](bool on) {
+        tabs_->setTabVisible(tabs_->indexOf(tree_), on);
+        if (on)
+            tabs_->setCurrentWidget(tree_);
+    });
 
     unitsBox_ = new QComboBox;
     unitsBox_->addItems({"Millimetres", "Centimetres", "Inches", "Feet"});
