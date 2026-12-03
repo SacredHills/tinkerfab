@@ -51,6 +51,10 @@ void validate(const Node& node);
 // to the centre of the result. Does the expensive boolean only once.
 void centreGroup(Node& group);
 
+// Cut a node with the flat plane `axis` = `at` into the part below and the part
+// above, as baked solids in place. Nothing if the plane does not pass through it.
+std::optional<std::pair<Node, Node>> splitNode(const Node& node, int axis, double at);
+
 // B-Rep of the node before its own position/rotation/scale, centred on the
 // origin. Cached; rebuilt only when the geometry parameters change.
 const TopoDS_Shape& localShape(const Node& node);

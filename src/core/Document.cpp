@@ -288,6 +288,79 @@ Status Document::commitGroup(const PendingGroup& pending, NodeId* result)
     return {};
 }
 
+Status Document::split(const Ids& ids, int axis, double at, std::vector<NodeId>* upper)
+{
+    PendingSplit pending;
+    if (const Status s = planSplit(ids, axis, at, pending); !s)
+        return s;
+    if (const Status s = buildSplit(pending); !s)
+        return s;
+    return commitSplit(pending, upper);
+}
+
+Status Document::planSplit(const Ids& ids, int axis, double at, PendingSplit& pending) const
+{
+    pending = {axis, at, {}, {}, {}};
+    for (const auto& n : nodes_) {
+        if (!ids.count(n->id))
+            continue;
+        if (n->locked)
+            return Status::fail("Unlock the selected objects before cutting them.");
+        pending.members.push_back(n);
+        pending.copies.push_back(detached(*n));
+    }
+    if (pending.members.empty() || axis < 0 || axis > 2 || !std::isfinite(at))
+        return Status::fail("Select something to cut.");
+    return {};
+}
+
+Status Document::buildSplit(PendingSplit& pending)
+{
+    return guarded([&] {
+        bool any = false;
+        for (const auto& copy : pending.copies) {
+            std::vector<Node> pieces;
+            if (const auto cut = splitNode(*copy, pending.axis, pending.at))
+                pieces = {cut->first, cut->second};
+            any |= !pieces.empty();
+            pending.pieces.push_back(std::move(pieces));
+        }
+        if (!any)
+            throw GeometryError("The cut does not pass through the selected objects.");
+    });
+}
+
+Status Document::commitSplit(const PendingSplit& pending, std::vector<NodeId>* upper)
+{
+    Nodes next;
+    std::size_t found = 0;
+    std::vector<NodeId> ids;
+    for (const auto& n : nodes_) {
+        const auto it = std::find(pending.members.begin(), pending.members.end(), n);
+        if (it == pending.members.end()) {
+            next.push_back(n);
+            continue;
+        }
+        ++found;
+        const auto& pieces = pending.pieces.at(std::size_t(it - pending.members.begin()));
+        if (pieces.empty()) {
+            next.push_back(n);
+            continue;
+        }
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            next.push_back(withFreshIds(pieces[i]));
+            if (i == 1)
+                ids.push_back(next.back()->id);
+        }
+    }
+    if (found != pending.members.size())
+        return Status::fail("The objects changed while they were being cut. Try again.");
+    if (upper)
+        *upper = ids;
+    commit(std::move(next));
+    return {};
+}
+
 Status Document::ungroup(NodeId id, std::vector<NodeId>* released)
 {
     const NodePtr g = find(id);

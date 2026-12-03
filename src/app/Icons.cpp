@@ -92,6 +92,13 @@ QIcon toolIcon(const QString& name)
         line(7, 12, 10, 15);
         line(10, 9, 12, 11);
         line(13, 6, 16, 9);
+    } else if (name == "split") {
+        p.drawRect(QRectF(3, 6, 7, 12));
+        p.drawRect(QRectF(14, 6, 7, 12));
+        QPen dashed = p.pen();
+        dashed.setStyle(Qt::DashLine);
+        p.setPen(dashed);
+        line(12, 2, 12, 22);
     } else if (name == "view") {
         path({{12, 3}, {20, 7.5}, {20, 16.5}, {12, 21}, {4, 16.5}, {4, 7.5}, {12, 3}});
         path({{4, 7.5}, {12, 12}, {20, 7.5}});

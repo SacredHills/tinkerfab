@@ -19,6 +19,12 @@ struct MeshData {
 // One mesh per item on the file's build plate, in millimetres, as placed there.
 std::vector<MeshData> read3mf(const std::string& data);
 
+// The node's surface as triangles with shared corners, placed in the scene.
+MeshData tessellate3d(const Node& node);
+
+// OBJ with a .mtl file of colours beside it. Z is up, as in STL.
+void exportObj(const std::vector<NodePtr>& nodes, const std::filesystem::path& path);
+
 // Export the visible, solid nodes, one object each, keeping names and colours.
 void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& path);
 

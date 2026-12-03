@@ -28,7 +28,8 @@ has tried this and agrees.
 - [x] Lock, hide, rename; grid snapping; undo/redo
 - [~] Dimension labels and a distance measuring tool (no angle or radius readout)
 - [~] Mouse customisation (one option: left-drag rotates)
-- [ ] Split by plane or object
+- [~] Split by an axis-aligned plane (no tilted planes, no split by another object,
+      no alignment pins)
 - [~] Measuring snaps to corners, midpoints, circle and face centres; dragging
       aligns bounding-box edges and centres with guides. Dragging does not snap a
       vertex to a vertex or face to a tilted face
@@ -50,7 +51,7 @@ has tried this and agrees.
 ## Phase 4: 3D printing
 - [~] STL export (binary/ASCII; fixed mesh quality), STEP export
 - [~] STL, OBJ, 3MF, STEP, SVG import (IGES, DXF not yet)
-- [~] 3MF export (no OBJ or IGES; no export resolution settings)
+- [~] 3MF and OBJ export (no IGES; no export resolution settings)
 - [ ] Mesh inspection and repair
 - [ ] Wall thickness, overhangs, volume/area/weight display, orientation tools
 
@@ -70,11 +71,10 @@ has tried this and agrees.
 - [ ] Beginner/advanced modes, tutorial, UI scaling
 - [~] Grouping runs in the background with Cancel (no percentage; a cancelled job
       finishes unseen; resizing and loading still run on the UI thread)
-- [~] Windows installer and portable zip, built and smoke-tested in CI (unsigned,
-      no app icon, not yet tried on a real PC)
+- [~] Windows installer and portable zip, built and smoke-tested in CI (unsigned)
 - [ ] AppImage/deb/rpm, DMG
 - [ ] User documentation
 
 ## Next tasks, in order
 1. Try the app by hand and fix whatever feels wrong in the handles and camera.
-2. Split, then angle and radius measuring.
+2. Angle and radius measuring.

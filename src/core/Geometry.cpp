@@ -669,6 +669,50 @@ const TopoDS_Shape& localShape(const Node& node)
     return c.shape;
 }
 
+std::optional<std::pair<Node, Node>> splitNode(const Node& node, int axis, double at)
+{
+    const Bounds bounds = worldBounds(node);
+    if (at <= bounds.min[axis] + kMinSize || at >= bounds.max[axis] - kMinSize)
+        return std::nullopt;
+    checkCombinable(node);
+    try {
+        const TopoDS_Shape whole = worldShape(node);
+        auto half = [&](bool upper) {
+            Vec3 lo = bounds.min - Vec3{1, 1, 1}, hi = bounds.max + Vec3{1, 1, 1};
+            (upper ? lo : hi)[axis] = at;
+            const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(lo.x, lo.y, lo.z),
+                                                         gp_Pnt(hi.x, hi.y, hi.z))
+                                         .Shape();
+            return runBoolean<BRepAlgoAPI_Common>(whole, {box});
+        };
+        std::pair<Node, Node> out;
+        int part = 0;
+        for (Node* piece : {&out.first, &out.second}) {
+            TopoDS_Shape shape = half(part == 1);
+            if (volume(shape) < 1e-6)
+                return std::nullopt;
+            ShapeUpgrade_UnifySameDomain unify(shape);
+            unify.Build();
+            if (isValidSolid(unify.Shape()))
+                shape = unify.Shape();
+            else if (!isValidSolid(shape))
+                throw GeometryError("Cutting there produced a broken solid. Move the cut a little.");
+            piece->kind = ShapeKind::Imported;
+            piece->name = node.name + (part == 0 ? " (1)" : " (2)");
+            piece->model = makeBrepModel(shape);
+            piece->size = piece->model->size;
+            piece->position = exactBounds(shape).center();
+            piece->color = node.color;
+            piece->transparency = node.transparency;
+            piece->hole = node.hole;
+            ++part;
+        }
+        return out;
+    } catch (const Standard_Failure&) {
+        throw GeometryError("The geometry kernel could not cut this shape.");
+    }
+}
+
 void centreGroup(Node& group)
 {
     const GeometryCache& built = cacheFor(group);

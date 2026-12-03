@@ -14,6 +14,8 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- Split tool: cut objects with a flat plane, with a preview.
+- OBJ export. Application icon, About box, recent projects, remembered window.
 - 3MF import and export (several objects, names and colours on export).
 - Grouping runs in the background: the window stays responsive and a slow one can
   be cancelled.

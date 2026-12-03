@@ -83,6 +83,8 @@ public:
     const std::vector<MeasurePoint>& measurePoints() const { return measured_; }
     std::optional<double> measuredDistance() const;
     const std::vector<SnapGuide>& guides() const { return guides_; }
+    // Preview of a cut across the selection: the plane `axis` = `at`.
+    void setCutPlane(std::optional<std::pair<int, double>> plane);
     // Add a library shape at the centre of the view.
     void addShape(const QString& libraryId);
     void showMessage(const QString& text);
@@ -191,6 +193,7 @@ private:
     std::vector<Bounds> otherBounds_;
     std::vector<SnapGuide> guides_;
 
+    std::optional<std::pair<int, double>> cutPlane_;
     bool measuring_ = false;
     std::vector<MeasurePoint> measured_; // none, one or two
     std::optional<MeasurePoint> hover_;

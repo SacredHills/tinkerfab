@@ -60,10 +60,16 @@ add_library(tfapp STATIC
   src/app/TextShape.cpp
 )
 set_target_properties(tfapp PROPERTIES AUTOMOC ON)
+target_compile_definitions(tfapp PRIVATE TINKERFAB_VERSION="${PROJECT_VERSION}")
 target_link_libraries(tfapp PUBLIC tfcore Qt6::Core Qt6::Gui Qt6::Widgets
   Qt6::OpenGL Qt6::OpenGLWidgets spdlog::spdlog)
 
 add_executable(tinkerfab src/app/main.cpp)
+qt_add_resources(tinkerfab appicon PREFIX /icons BASE packaging/icon
+  FILES packaging/icon/tinkerfab.png)
+if(WIN32)
+  target_sources(tinkerfab PRIVATE packaging/icon/tinkerfab.rc)
+endif()
 target_link_libraries(tinkerfab PRIVATE tfapp)
 set_target_properties(tinkerfab PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON
   MACOSX_BUNDLE_BUNDLE_NAME TinkerFab

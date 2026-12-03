@@ -13,6 +13,11 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QPushButton>
 #include <QEventLoop>
 #include <QProgressDialog>
 #include <QFileDialog>
@@ -156,9 +161,9 @@ void MainWindow::createActions()
     auto* openAction = make("open", "Open project…", "open", K::Open, [this] { openDialog(); });
     auto* saveAction = make("save", "Save", "save", K::Save, [this] { save(); });
     auto* saveAsAction = make("saveAs", "Save as…", nullptr, K::SaveAs, [this] { saveAs(); });
-    auto* importAction = make("import", "Import STL / 3MF / SVG…", "import", K("Ctrl+I"),
+    auto* importAction = make("import", "Import…", "import", K("Ctrl+I"),
                               [this] { importDialog(); });
-    auto* exportAction = make("export", "Export STL / 3MF / STEP…", "export", K("Ctrl+E"),
+    auto* exportAction = make("export", "Export…", "export", K("Ctrl+E"),
                               [this] { exportDialog(false); });
     auto* exportSelected = make("exportSelection", "Export selection…", nullptr, K("Ctrl+Shift+E"),
                                 [this] { exportDialog(true); });
@@ -166,6 +171,7 @@ void MainWindow::createActions()
     measureAction->setCheckable(true);
     connect(measureAction, &QAction::toggled, viewport_, &Viewport::setMeasuring);
     connect(viewport_, &Viewport::measuringChanged, measureAction, &QAction::setChecked);
+    auto* splitAction = make("split", "Split…", "split", K("Ctrl+K"), [this] { splitDialog(); });
     auto* quitAction = make("quit", "Quit", nullptr, K::Quit, [this] { close(); });
 
     auto* undoAction = make("undo", "Undo", "undo", K::Undo, [this] { doc_.undo(); });
@@ -280,7 +286,10 @@ void MainWindow::createActions()
     });
 
     auto* file = menuBar()->addMenu("&File");
-    file->addActions({newAction, openAction, saveAction, saveAsAction});
+    file->addActions({newAction, openAction});
+    recentMenu_ = file->addMenu("Open recent");
+    connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
+    file->addActions({saveAction, saveAsAction});
     file->addSeparator();
     file->addActions({importAction, exportAction, exportSelected});
     file->addSeparator();
@@ -290,7 +299,7 @@ void MainWindow::createActions()
     edit->addSeparator();
     edit->addActions({copyAction, pasteAction, duplicateAction, deleteAction, selectAll});
     edit->addSeparator();
-    edit->addActions({groupAction, ungroupAction, intersectAction});
+    edit->addActions({groupAction, ungroupAction, intersectAction, splitAction});
     edit->addMenu(alignMenu);
     edit->addMenu(mirrorMenu);
     edit->addAction(floorAction);
@@ -298,6 +307,7 @@ void MainWindow::createActions()
     edit->addAction(measureAction);
     menuBar()->addMenu(viewMenu);
     auto* help = menuBar()->addMenu("&Help");
+    help->addAction("About TinkerFab", this, &MainWindow::about);
     help->addAction("Controls", this, [this] {
         QMessageBox::information(
             this, "Controls",
@@ -312,6 +322,7 @@ void MainWindow::createActions()
             "Measure: press M or the ruler button, then click two points. Esc finishes.\n"
             "Dragged objects line up with others (hold Alt to stop that).\n\n"
             "Import: File menu, the toolbar, or drop an STL, OBJ, 3MF, STEP or SVG file on the window\n\n"
+            "Split: select, press the Split button or Ctrl+K, choose where to cut\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
 
@@ -325,7 +336,7 @@ void MainWindow::createActions()
     bar->addSeparator();
     bar->addActions({copyAction, pasteAction, duplicateAction, deleteAction});
     bar->addSeparator();
-    bar->addActions({groupAction, ungroupAction});
+    bar->addActions({groupAction, ungroupAction, splitAction});
     bar->addAction(measureAction);
     auto menuButton = [bar](QMenu* menu) {
         bar->addAction(menu->menuAction());
@@ -386,16 +397,17 @@ void MainWindow::updateActions()
         enable(name, count > 0);
     enable("paste", !clipboard_.empty());
     enable("group", count > 1);
+    enable("split", count > 0);
     enable("intersect", count > 1);
     enable("align", count > 1);
     enable("ungroup", group);
 }
 
-bool MainWindow::buildInBackground(const std::shared_ptr<PendingGroup>& pending, Status& status)
+bool MainWindow::buildInBackground(std::function<Status()> build, const QString& title,
+                                   const QString& text, Status& status)
 {
-    // The thread owns a share of the data, so giving up on it is safe.
-    std::future<Status> work =
-        std::async(std::launch::async, [pending] { return Document::buildGroup(*pending); });
+    // `build` owns a share of its data, so giving up on it is safe.
+    std::future<Status> work = std::async(std::launch::async, std::move(build));
     auto ready = [&work] {
         return work.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     };
@@ -405,10 +417,9 @@ bool MainWindow::buildInBackground(const std::shared_ptr<PendingGroup>& pending,
     work.wait_for(std::chrono::milliseconds(slowGroupDelayMs));
     QApplication::restoreOverrideCursor();
     if (!ready()) {
-        QProgressDialog box("Combining shapes…\nDetailed meshes can take a while.", "Cancel", 0, 0,
-                            this);
+        QProgressDialog box(text, "Cancel", 0, 0, this);
         box.setObjectName("combining");
-        box.setWindowTitle("Group");
+        box.setWindowTitle(title);
         box.setWindowModality(Qt::ApplicationModal);
         box.setMinimumDuration(0);
         box.setAutoReset(false);
@@ -444,7 +455,9 @@ void MainWindow::groupSelection(GroupOp op)
     if (!s)
         return report(s);
     grouping_ = true;
-    const bool finished = buildInBackground(pending, s);
+    const bool finished = buildInBackground(
+        [pending] { return Document::buildGroup(*pending); }, "Group",
+        "Combining shapes…\nDetailed meshes can take a while.", s);
     grouping_ = false;
     if (!finished)
         return viewport_->showMessage("Cancelled. Nothing was changed.");
@@ -454,6 +467,142 @@ void MainWindow::groupSelection(GroupOp op)
     report(s);
     if (s)
         viewport_->setSelection({id});
+}
+
+void MainWindow::splitSelection(int axis, double at)
+{
+    if (grouping_)
+        return;
+    auto pending = std::make_shared<PendingSplit>();
+    Status s = doc_.planSplit(viewport_->selection(), axis, at, *pending);
+    if (!s)
+        return report(s);
+    grouping_ = true;
+    const bool finished = buildInBackground(
+        [pending] { return Document::buildSplit(*pending); }, "Split",
+        "Cutting…\nDetailed meshes can take a while.", s);
+    grouping_ = false;
+    if (!finished)
+        return viewport_->showMessage("Cancelled. Nothing was changed.");
+    std::vector<NodeId> upper;
+    if (s)
+        s = doc_.commitSplit(*pending, &upper);
+    report(s);
+    if (s) {
+        // Select one side only, so it can be dragged away from the other.
+        viewport_->setSelection({upper.begin(), upper.end()});
+        viewport_->showMessage("Cut in two. Drag the selected piece away to see the faces.");
+    }
+}
+
+void MainWindow::splitDialog()
+{
+    Bounds all;
+    for (NodeId id : viewport_->selection())
+        if (const auto n = doc_.find(id)) {
+            const Bounds b = worldBounds(*n);
+            all.add(b.min);
+            all.add(b.max);
+        }
+    if (!all.valid())
+        return viewport_->showMessage("Select what you want to cut first.");
+    viewport_->setMeasuring(false);
+
+    QDialog dialog(this);
+    dialog.setObjectName("split");
+    dialog.setWindowTitle("Split");
+    auto* form = new QFormLayout(&dialog);
+    auto* axis = new QComboBox;
+    axis->setObjectName("splitAxis");
+    axis->addItems({"Left and right (X)", "Front and back (Y)", "Top and bottom (Z)"});
+    auto* distance = new QDoubleSpinBox;
+    distance->setObjectName("splitAt");
+    distance->setDecimals(3);
+    distance->setSuffix(QString(" %1").arg(unitSuffix(doc_.units)));
+    auto* from = new QLabel;
+    const double unit = millimetersPer(doc_.units);
+    auto preview = [&] {
+        const int a = axis->currentIndex();
+        viewport_->setCutPlane(std::pair{a, all.min[a] + distance->value() * unit});
+    };
+    auto choose = [&](int a) {
+        const char* const sides[] = {"From the left side", "From the front", "From the bottom"};
+        from->setText(sides[a]);
+        const QSignalBlocker block(distance);
+        distance->setRange(0, all.size()[a] / unit);
+        distance->setSingleStep(all.size()[a] / unit / 20);
+        distance->setValue(all.size()[a] / unit / 2);
+        preview();
+    };
+    form->addRow("Cut into", axis);
+    form->addRow(from, distance);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText("Cut");
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(axis, &QComboBox::currentIndexChanged, &dialog, choose);
+    connect(distance, &QDoubleSpinBox::valueChanged, &dialog, preview);
+    // Start across the longest side: the usual reason is a part too big to print.
+    const Vec3 size = all.size();
+    const int longest = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+    axis->setCurrentIndex(longest);
+    choose(longest);
+
+    // Out of the way, so the preview stays in view.
+    dialog.adjustSize();
+    dialog.move(viewport_->mapToGlobal(QPoint(16, 16)));
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    const int a = axis->currentIndex();
+    const double at = all.min[a] + distance->value() * unit;
+    viewport_->setCutPlane(std::nullopt);
+    if (accepted)
+        splitSelection(a, at);
+}
+
+void MainWindow::remember(const QString& path)
+{
+    if (recoveryFile_.isEmpty())
+        return; // tests and tools leave the person's list alone
+    QStringList recent = QSettings().value("recentFiles").toStringList();
+    const QString full = QFileInfo(path).absoluteFilePath();
+    recent.removeAll(full);
+    recent.prepend(full);
+    QSettings().setValue("recentFiles", QStringList(recent.mid(0, 8)));
+}
+
+void MainWindow::fillRecentMenu()
+{
+    recentMenu_->clear();
+    for (const QString& path : QSettings().value("recentFiles").toStringList()) {
+        if (!QFileInfo::exists(path))
+            continue;
+        auto* a = recentMenu_->addAction(QFileInfo(path).fileName(), this, [this, path] {
+            if (maybeDiscard())
+                openFile(path);
+        });
+        a->setToolTip(path);
+    }
+    if (recentMenu_->isEmpty())
+        recentMenu_->addAction("No recent projects")->setEnabled(false);
+}
+
+void MainWindow::about()
+{
+    QMessageBox box(this);
+    box.setWindowTitle("About TinkerFab");
+    box.setIconPixmap(QApplication::windowIcon().pixmap(64, 64));
+    box.setText(QString("<b>TinkerFab %1</b><br>Simple 3D design for 3D printing.")
+                    .arg(TINKERFAB_VERSION));
+    box.setInformativeText(
+        "Built with Qt (LGPL-3.0), Open CASCADE Technology (LGPL-2.1 with exception), "
+        "spdlog, fmt, nlohmann/json and pugixml (MIT), zlib and NanoSVG (zlib licence). "
+        "License texts are in the licenses folder next to the program.");
+    auto* qt = box.addButton("About Qt", QMessageBox::HelpRole);
+    box.addButton(QMessageBox::Close);
+    box.exec();
+    if (box.clickedButton() == qt)
+        QMessageBox::aboutQt(this);
 }
 
 void MainWindow::ungroupSelection()
@@ -535,6 +684,7 @@ bool MainWindow::openFile(const QString& path)
     }
     viewport_->setCamera(camera);
     documentChanged();
+    remember(path);
     return true;
 }
 
@@ -550,6 +700,7 @@ bool MainWindow::save()
     doc_.markSaved();
     documentChanged();
     autosave();
+    remember(path_);
     statusBar()->showMessage("Saved", 3000);
     return true;
 }
@@ -690,21 +841,24 @@ void MainWindow::exportDialog(bool selectionOnly)
     }
     const QString binary = "STL for 3D printing (*.stl)", ascii = "STL as text (*.stl)",
                   step = "STEP for CAD programs (*.step *.stp)",
-                  threeMf = "3MF for 3D printing, with colours (*.3mf)";
+                  threeMf = "3MF for 3D printing, with colours (*.3mf)",
+                  obj = "OBJ with colours (*.obj)";
     QString filter = binary;
     QString path = QFileDialog::getSaveFileName(this, "Export", {},
-                                                binary + ";;" + threeMf + ";;" + ascii + ";;" + step,
+                                                binary + ";;" + threeMf + ";;" + obj + ";;" + ascii + ";;" + step,
                                                 &filter);
     if (path.isEmpty())
         return;
     const bool isStep = filter == step;
     const bool is3mf = filter == threeMf;
     if (QFileInfo(path).suffix().isEmpty())
-        path += isStep ? ".step" : is3mf ? ".3mf" : ".stl";
+        path += isStep ? ".step" : is3mf ? ".3mf" : filter == obj ? ".obj" : ".stl";
     QApplication::setOverrideCursor(Qt::WaitCursor);
     try {
         if (is3mf)
             export3mf(nodes, toPath(path));
+        else if (filter == obj)
+            exportObj(nodes, toPath(path));
         else if (isStep)
             exportStep(nodes, toPath(path));
         else

@@ -6,6 +6,8 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QIcon>
+#include <QSettings>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
@@ -26,6 +28,7 @@ int main(int argc, char** argv)
     QApplication::setOrganizationName("TinkerFab");
     QApplication::setApplicationName("TinkerFab");
     tf::applyTheme(app);
+    QApplication::setWindowIcon(QIcon(":/icons/tinkerfab.png"));
 
     // Used by packaging: proves a packaged copy starts and can build and export
     // geometry with only the libraries shipped beside it.
@@ -43,6 +46,9 @@ int main(int argc, char** argv)
             probe.document().add(tf::importFile(out / "smoke.stl").node);
             probe.document().add(tf::importFile(out / "smoke.step").node);
             tf::export3mf(probe.document().nodes(), out / "smoke.3mf");
+            tf::exportObj(probe.document().nodes(), out / "smoke.obj");
+            if (QApplication::windowIcon().pixmap(32, 32).isNull())
+                throw std::runtime_error("the application icon is missing");
             probe.document().add(tf::importFile(out / "smoke.3mf").node);
             probe.document().markSaved();
             return 0;
@@ -55,6 +61,14 @@ int main(int argc, char** argv)
     tf::MainWindow window(
         QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
             .filePath("recovery"));
+    // Open at the size and layout it was left in.
+    window.resize(1280, 800);
+    window.restoreGeometry(QSettings().value("window/geometry").toByteArray());
+    window.restoreState(QSettings().value("window/state").toByteArray());
+    QObject::connect(&app, &QApplication::aboutToQuit, &window, [&window] {
+        QSettings().setValue("window/geometry", window.saveGeometry());
+        QSettings().setValue("window/state", window.saveState());
+    });
     window.show();
 
     const QStringList args = app.arguments();

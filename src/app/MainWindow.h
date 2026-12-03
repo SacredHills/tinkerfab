@@ -4,12 +4,14 @@
 #include <QLockFile>
 #include <QMainWindow>
 
+#include <functional>
 #include <future>
 
 class QAction;
 class QProgressDialog;
 class QComboBox;
 class QDockWidget;
+class QMenu;
 
 namespace tf {
 
@@ -34,6 +36,10 @@ public:
     bool openFile(const QString& path);
     // How long a group may take before the Cancel box appears.
     int slowGroupDelayMs = 400;
+    // Cut the selected objects with the plane `axis` = `at`.
+    void splitSelection(int axis, double at);
+    // Ask where to cut, with a preview.
+    void splitDialog();
     // Add a file's shape to the scene, selected and in view.
     bool importModel(const QString& path, double unitMm = 1.0);
     // As above, asking for units first where the file has none.
@@ -64,11 +70,16 @@ private:
     void groupSelection(GroupOp op);
     // Build a planned group on another thread, showing a Cancel box if it is
     // slow. False if the person gave up on it.
-    bool buildInBackground(const std::shared_ptr<PendingGroup>& pending, Status& status);
+    bool buildInBackground(std::function<Status()> build, const QString& title,
+                           const QString& text, Status& status);
+    void remember(const QString& path); // recently used projects
+    void fillRecentMenu();
+    void about();
     void ungroupSelection();
     void dropToFloor();
 
     Document doc_;
+    QMenu* recentMenu_ = nullptr;
     std::vector<std::future<Status>> abandoned_; // cancelled work still finishing
     bool grouping_ = false;
     Viewport* viewport_;

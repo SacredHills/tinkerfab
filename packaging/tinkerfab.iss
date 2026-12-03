@@ -16,6 +16,7 @@ OutputBaseFilename=TinkerFab-0.1.0-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\tinkerfab.exe
+SetupIconFile=icon\tinkerfab.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"

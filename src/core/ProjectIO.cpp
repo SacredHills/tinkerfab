@@ -5,6 +5,8 @@
 #include <Standard_Failure.hxx>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -79,13 +81,40 @@ std::vector<T> unpack(const std::string& text)
     return out;
 }
 
+// A uniquely named scratch file, removed when it goes out of scope.
+struct TempFile {
+    std::filesystem::path path;
+    TempFile()
+    {
+        static std::atomic<unsigned> serial{0};
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("tinkerfab-" + std::to_string(stamp) + "-" + std::to_string(++serial) + ".brep");
+    }
+    ~TempFile()
+    {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+    std::string utf8() const
+    {
+        const auto s = path.u8string();
+        return {s.begin(), s.end()};
+    }
+};
+
 json writeModel(const ImportedModel& m)
 {
     if (m.isMesh())
         return {{"type", "mesh"}, {"vertices", pack(m.vertices)}, {"triangles", pack(m.triangles)}};
+    // OCCT writes through a file: handing it a std::stream crashes on macOS when
+    // its C++ runtime is not the app's.
+    const TempFile file;
+    if (!BRepTools::Write(m.brep, file.utf8().c_str()))
+        throw GeometryError("An imported shape could not be saved.");
+    std::ifstream in(file.path, std::ios::binary);
     std::ostringstream brep;
-    brep.imbue(std::locale::classic());
-    BRepTools::Write(m.brep, brep);
+    brep << in.rdbuf();
     return {{"type", "brep"}, {"data", brep.str()}};
 }
 
@@ -94,12 +123,11 @@ std::shared_ptr<const ImportedModel> readModel(const json& j)
     if (j.at("type") == "mesh")
         return makeMeshModel(unpack<float>(j.at("vertices").get<std::string>()),
                              unpack<std::uint32_t>(j.at("triangles").get<std::string>()));
-    std::istringstream in(j.at("data").get<std::string>());
-    in.imbue(std::locale::classic());
+    const TempFile file;
+    std::ofstream(file.path, std::ios::binary) << j.at("data").get<std::string>();
     TopoDS_Shape shape;
     BRep_Builder builder;
-    BRepTools::Read(shape, in, builder);
-    if (shape.IsNull())
+    if (!BRepTools::Read(shape, file.utf8().c_str(), builder) || shape.IsNull())
         throw GeometryError("bad shape data");
     return makeBrepModel(shape);
 }
@@ -254,7 +282,14 @@ Status saveProject(const Document& doc, const CameraState& camera,
     temp += ".tmp";
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        out << serializeProject(doc, camera);
+        try {
+            out << serializeProject(doc, camera);
+        } catch (const std::exception&) {
+            out.close();
+            std::error_code ignored;
+            fs::remove(temp, ignored);
+            return Status::fail("A shape in this project could not be saved.");
+        }
         out.flush();
         if (!out) {
             std::error_code ignored;

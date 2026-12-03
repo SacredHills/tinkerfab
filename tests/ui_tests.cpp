@@ -9,6 +9,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -398,6 +400,23 @@ TEST_F(Ui, SlowGroupingShowsACancelBoxAndCancellingChangesNothing)
     // Left alone, it finishes.
     window.action("group")->trigger();
     EXPECT_EQ(doc().nodes().size(), 1u);
+}
+
+TEST_F(Ui, SplitDialogCutsTheSelectionWhereAsked)
+{
+    addCube();
+    QTimer::singleShot(100, [&] {
+        auto* dialog = window.findChild<QDialog*>("split");
+        ASSERT_TRUE(dialog);
+        dialog->findChild<QComboBox*>("splitAxis")->setCurrentIndex(2);
+        dialog->findChild<QDoubleSpinBox*>("splitAt")->setValue(5);
+        dialog->accept();
+    });
+    window.action("split")->trigger();
+    ASSERT_EQ(doc().nodes().size(), 2u);
+    EXPECT_NEAR(worldBounds(*doc().nodes()[0]).max.z, 5, 1e-6);
+    EXPECT_NEAR(worldBounds(*doc().nodes()[1]).min.z, 5, 1e-6);
+    EXPECT_EQ(view().selection(), (Document::Ids{doc().nodes()[1]->id}));
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

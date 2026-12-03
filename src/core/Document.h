@@ -28,6 +28,15 @@ struct PendingGroup {
     std::vector<NodePtr> members;
 };
 
+// A cut on its way, built the same way as a group.
+struct PendingSplit {
+    int axis = 0;
+    double at = 0;
+    std::vector<NodePtr> members;                  // the originals
+    std::vector<std::shared_ptr<Node>> copies;     // private, for building
+    std::vector<std::vector<Node>> pieces;         // per member; empty if not cut
+};
+
 class Document {
 public:
     using Nodes = std::vector<NodePtr>;
@@ -49,6 +58,11 @@ public:
     Status planGroup(const Ids& ids, GroupOp op, PendingGroup& pending) const;
     static Status buildGroup(PendingGroup& pending);
     Status commitGroup(const PendingGroup& pending, NodeId* result = nullptr);
+    // Cut objects with the plane `axis` = `at`. Objects it misses stay as they are.
+    Status split(const Ids& ids, int axis, double at, std::vector<NodeId>* upper = nullptr);
+    Status planSplit(const Ids& ids, int axis, double at, PendingSplit& pending) const;
+    static Status buildSplit(PendingSplit& pending);
+    Status commitSplit(const PendingSplit& pending, std::vector<NodeId>* upper = nullptr);
     Status ungroup(NodeId id, std::vector<NodeId>* released = nullptr);
     Status align(const Ids& ids, int axis, AlignMode mode);
     Status distribute(const Ids& ids, int axis);

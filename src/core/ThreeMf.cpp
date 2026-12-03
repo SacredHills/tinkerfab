@@ -11,6 +11,7 @@
 #include <pugixml.hpp>
 #include <zlib.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -319,8 +320,25 @@ private:
     int visits_ = 0;
 };
 
-// Triangles of a node in the scene, with shared corners.
-MeshData tessellated(const Node& node)
+std::string colourText(const Color& c)
+{
+    char text[8];
+    std::snprintf(text, sizeof text, "#%02X%02X%02X", int(c.r * 255 + 0.5f),
+                  int(c.g * 255 + 0.5f), int(c.b * 255 + 0.5f));
+    return text;
+}
+
+struct StringWriter : pugi::xml_writer {
+    std::string text;
+    void write(const void* data, size_t size) override
+    {
+        text.append(static_cast<const char*>(data), size);
+    }
+};
+
+} // namespace
+
+MeshData tessellate3d(const Node& node)
 {
     MeshData out;
     std::map<std::array<long long, 3>, std::uint32_t> index;
@@ -379,16 +397,6 @@ MeshData tessellated(const Node& node)
     return out;
 }
 
-std::string colourText(const Color& c)
-{
-    char text[8];
-    std::snprintf(text, sizeof text, "#%02X%02X%02X", int(c.r * 255 + 0.5f),
-                  int(c.g * 255 + 0.5f), int(c.b * 255 + 0.5f));
-    return text;
-}
-
-} // namespace
-
 std::vector<MeshData> read3mf(const std::string& data)
 {
     Reader reader(readZip(data));
@@ -424,6 +432,59 @@ std::vector<MeshData> read3mf(const std::string& data)
     return out;
 }
 
+void exportObj(const std::vector<NodePtr>& nodes, const std::filesystem::path& path)
+{
+    // Spaces in a material file's name upset many programs.
+    std::filesystem::path materialPath = path;
+    materialPath.replace_extension(".mtl");
+    auto u8 = materialPath.filename().u8string();
+    std::string materialName(u8.begin(), u8.end());
+    std::replace(materialName.begin(), materialName.end(), ' ', '_');
+    materialPath.replace_filename(
+        std::u8string(materialName.begin(), materialName.end()));
+
+    std::ostringstream obj, mtl;
+    obj.imbue(std::locale::classic());
+    mtl.imbue(std::locale::classic());
+    obj.precision(9);
+    obj << "# TinkerFab, millimetres, Z up\nmtllib " << materialName << "\n";
+    std::size_t first = 1; // OBJ counts vertices from one, across all objects
+    int count = 0;
+    try {
+        for (const auto& n : nodes) {
+            if (!n->visible || n->hole)
+                continue;
+            const MeshData mesh = tessellate3d(*n);
+            ++count;
+            std::string name = n->name;
+            for (char& c : name)
+                if (std::isspace(static_cast<unsigned char>(c)))
+                    c = '_';
+            mtl << "newmtl colour" << count << "\nKd " << n->color.r << ' ' << n->color.g << ' '
+                << n->color.b << "\n";
+            obj << "o " << name << "\nusemtl colour" << count << "\n";
+            for (std::size_t i = 0; i < mesh.vertices.size(); i += 3)
+                obj << "v " << mesh.vertices[i] << ' ' << mesh.vertices[i + 1] << ' '
+                    << mesh.vertices[i + 2] << "\n";
+            for (std::size_t i = 0; i < mesh.triangles.size(); i += 3)
+                obj << "f " << first + mesh.triangles[i] << ' ' << first + mesh.triangles[i + 1]
+                    << ' ' << first + mesh.triangles[i + 2] << "\n";
+            first += mesh.vertices.size() / 3;
+        }
+    } catch (const Standard_Failure&) {
+        throw GeometryError("The geometry kernel could not triangulate these shapes.");
+    }
+    if (count == 0)
+        throw GeometryError("There is nothing to export. Holes and hidden objects are skipped.");
+    for (const auto& [file, text] : {std::pair{path, obj.str()}, std::pair{materialPath, mtl.str()}}) {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.flush();
+        if (!out)
+            throw GeometryError("The OBJ file could not be written.");
+    }
+}
+
 void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& path)
 {
     pugi::xml_document doc;
@@ -448,7 +509,7 @@ void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
         for (const auto& n : nodes) {
             if (!n->visible || n->hole)
                 continue;
-            const MeshData mesh = tessellated(*n);
+            const MeshData mesh = tessellate3d(*n);
             auto base = materials.append_child("base");
             base.append_attribute("name") = n->name.c_str();
             base.append_attribute("displaycolor") = colourText(n->color).c_str();
@@ -483,7 +544,8 @@ void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
     if (count == 0)
         throw GeometryError("There is nothing to export. Holes and hidden objects are skipped.");
 
-    std::ostringstream xml;
+    // Not a std::stream: on macOS the library may use a different C++ runtime.
+    StringWriter xml;
     doc.save(xml, "", pugi::format_raw, pugi::encoding_utf8);
     const std::string zip = writeZip(
         {{"[Content_Types].xml",
@@ -499,7 +561,7 @@ void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
           "<Relationship Id=\"rel0\" Target=\"/3D/3dmodel.model\" "
           "Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>"
           "</Relationships>"},
-         {"3D/3dmodel.model", xml.str()}});
+         {"3D/3dmodel.model", xml.text}});
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(zip.data(), static_cast<std::streamsize>(zip.size()));
     out.flush();

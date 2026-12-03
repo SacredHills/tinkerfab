@@ -23,7 +23,8 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
   Meshes can be cut with holes if they are watertight and at most 50,000
   triangles; detailed ones take several seconds (in the
   background, with Cancel)
-- Export STL (binary or text), 3MF and STEP
+- Split objects with a flat cut
+- Export STL (binary or text), 3MF, OBJ and STEP
 
 ## Download for Windows (64-bit)
 

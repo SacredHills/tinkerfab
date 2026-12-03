@@ -40,9 +40,6 @@ jobs:
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
-          # The conda libraries use conda's libc++, so macOS builds with the matching
-          # compiler. With Apple's, passing a stream to OCCT crashes.
-          create-args: ${{ runner.os == 'macOS' && 'cxx-compiler' || '' }}
           cache-environment: true
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1

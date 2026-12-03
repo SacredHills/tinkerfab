@@ -752,6 +752,12 @@ double Viewport::snappedDelta(double delta, int axis, bool objects, double toler
     return snapped(delta);
 }
 
+void Viewport::setCutPlane(std::optional<std::pair<int, double>> plane)
+{
+    cutPlane_ = plane;
+    update();
+}
+
 void Viewport::setMeasuring(bool on)
 {
     if (on == measuring_)
@@ -1633,6 +1639,33 @@ void Viewport::drawOverlay(QPainter& p)
         hoverAxis_ < 0)
         for (const DimensionLabel& label : dimensionLabels())
             drawLabel(p, label.rect.center(), label.text);
+    if (cutPlane_) {
+        Bounds all;
+        for (NodeId id : selection_)
+            if (const auto n = doc_.find(id)) {
+                const Bounds b = worldBounds(*n);
+                all.add(b.min);
+                all.add(b.max);
+            }
+        if (all.valid()) {
+            const auto [axis, at] = *cutPlane_;
+            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            const double mu = 0.15 * all.size()[u] + 2, mv = 0.15 * all.size()[v] + 2;
+            auto corner = [&](double a, double b) {
+                Vec3 c;
+                c[axis] = at;
+                c[u] = a;
+                c[v] = b;
+                return project(c);
+            };
+            p.setPen(QPen(QColor(255, 170, 40), 2));
+            p.setBrush(QColor(255, 170, 40, 70));
+            p.drawPolygon(QPolygonF{corner(all.min[u] - mu, all.min[v] - mv),
+                                    corner(all.max[u] + mu, all.min[v] - mv),
+                                    corner(all.max[u] + mu, all.max[v] + mv),
+                                    corner(all.min[u] - mu, all.max[v] + mv)});
+        }
+    }
     p.setPen(QPen(QColor(255, 90, 200), 1.5, Qt::DashLine));
     for (const SnapGuide& g : guides_)
         p.drawLine(project(g.from), project(g.to));

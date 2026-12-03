@@ -175,9 +175,9 @@ std::shared_ptr<const ImportedModel> readStep(const std::filesystem::path& path)
 {
     // OCCT prints transfer statistics to stdout by default.
     Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_PrinterOStream));
-    std::ifstream in(path, std::ios::binary);
     STEPControl_Reader reader;
-    if (!in || reader.ReadStream("import.step", in) != IFSelect_RetDone)
+    const auto name = path.u8string(); // OCCT takes UTF-8 file names
+    if (reader.ReadFile(std::string(name.begin(), name.end()).c_str()) != IFSelect_RetDone)
         throw GeometryError("The STEP file could not be read.");
     reader.TransferRoots();
     const TopoDS_Shape all = reader.OneShape();

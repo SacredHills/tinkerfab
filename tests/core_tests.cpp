@@ -778,3 +778,74 @@ TEST(Grouping, BuildingOnAnotherThreadNeverTouchesTheLiveObjects)
     ASSERT_TRUE(doc.commitGroup(pending, &g));
     EXPECT_NEAR(nodeVolume(*doc.find(g)), 8000 - kPi * 9 * 20, 1e-3);
 }
+
+TEST(Split, PiecesAddUpAndStayWhereTheyWere)
+{
+    TempDir dir;
+    Document doc;
+    const NodeId box = doc.add(shape("box", {10, 0, 6}, {40, 20, 12}));
+    const NodeId far = doc.add(shape("cube", {100, 0, 10}, {20, 20, 20}));
+    std::vector<NodeId> upper;
+    const Status s = doc.split({box, far}, 0, 0.0, &upper);
+    ASSERT_TRUE(s) << s.message;
+    ASSERT_EQ(doc.nodes().size(), 3u); // the far cube is untouched
+    ASSERT_EQ(upper.size(), 1u);
+    const Node &low = *doc.nodes()[0], &high = *doc.nodes()[1];
+    EXPECT_NEAR(nodeVolume(low), 10 * 20 * 12, 1e-3);
+    EXPECT_NEAR(nodeVolume(high), 30 * 20 * 12, 1e-3);
+    EXPECT_NEAR(worldBounds(low).min.x, -10, 1e-6);
+    EXPECT_NEAR(worldBounds(low).max.x, 0, 1e-6);
+    EXPECT_NEAR(worldBounds(high).max.x, 30, 1e-6);
+    EXPECT_EQ(high.id, upper[0]);
+
+    // Pieces survive saving, including from a file name with accents.
+    const fs::path file = dir.path / fs::path(u8"pi\u00e8ces.cadproj");
+    CameraState camera;
+    ASSERT_TRUE(saveProject(doc, camera, file));
+    Document loaded;
+    ASSERT_TRUE(loadProject(file, loaded, camera));
+    EXPECT_NEAR(nodeVolume(*loaded.nodes()[1]), nodeVolume(high), 1e-3);
+
+    doc.undo();
+    EXPECT_EQ(doc.nodes().size(), 2u);
+    EXPECT_FALSE(doc.split({box}, 0, 200.0)) << "the cut misses";
+    EXPECT_FALSE(doc.split({}, 0, 0.0));
+}
+
+TEST(Split, CurvedAndImportedShapesCanBeCut)
+{
+    TempDir dir;
+    Document doc;
+    const NodeId ball = doc.add(shape("sphere", {0, 0, 10}, {20, 20, 20}));
+    ASSERT_TRUE(doc.split({ball}, 2, 10.0));
+    for (const auto& n : doc.nodes())
+        EXPECT_NEAR(nodeVolume(*n), 2.0 / 3 * kPi * 1000, 0.1);
+
+    exportStl({std::make_shared<Node>(makeShape("cube"))}, dir.path / "c.stl", false);
+    const NodeId mesh = doc.add(importFile(dir.path / "c.stl").node);
+    const Status s = doc.split({mesh}, 1, 5.0);
+    ASSERT_TRUE(s) << s.message;
+}
+
+TEST(Export, ObjCanBeReadBackWithColoursBeside)
+{
+    TempDir dir;
+    Node a = shape("box", {0, 0, 6}, {30, 20, 12});
+    a.name = "My box";
+    exportObj({std::make_shared<Node>(a),
+               std::make_shared<Node>(shape("cylinder", {40, 0, 10}, {20, 20, 20}))},
+              dir.path / "two parts.obj");
+    EXPECT_TRUE(fs::exists(dir.path / "two_parts.mtl"));
+    const Node n = importFile(dir.path / "two parts.obj").node;
+    EXPECT_TRUE(n.model->watertight);
+    EXPECT_NEAR(n.size.x, 65, 0.05);
+    EXPECT_NEAR(nodeVolume(n), 7200 + kPi * 100 * 20, 20);
+}
+
+TEST(Import, StepWithAnAccentedFileName)
+{
+    TempDir dir;
+    const fs::path file = dir.path / fs::path(u8"pi\u00e8ce.step");
+    exportStep({std::make_shared<Node>(makeShape("cube"))}, file);
+    EXPECT_NEAR(nodeVolume(importFile(file).node), 8000, 1e-3);
+}
