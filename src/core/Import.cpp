@@ -314,6 +314,7 @@ void extrude(const std::vector<Contour>& contours, bool evenOdd, double height,
             if (nearest)
                 face.Add(oriented(contours[h], false));
         }
+        std::fprintf(stderr, "DBG face done=%d valid=%d\n", int(face.IsDone()), face.IsDone() ? int(BRepCheck_Analyzer(face.Face()).IsValid()) : -1);
         if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid()) {
             ++skipped; // usually an outline that crosses itself
             continue;
@@ -330,6 +331,7 @@ std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, st
     if (!image)
         throw GeometryError("The SVG file could not be read.");
 
+    std::fprintf(stderr, "DBG parsed %f x %f shapes=%p size=%zu\n", image->width, image->height, (void*)image->shapes, data.size());
     TopTools_ListOfShape solids;
     std::vector<Contour> outlines; // stroke-only closed paths, nested as drawn
     int skipped = 0, lines = 0, total = 0;
@@ -337,6 +339,7 @@ std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, st
         if (!(shape->flags & NSVG_FLAGS_VISIBLE))
             continue;
         const bool filled = shape->fill.type != NSVG_PAINT_NONE;
+        std::fprintf(stderr, "DBG shape flags=%d fill=%d rule=%d paths=%p\n", shape->flags, shape->fill.type, shape->fillRule, (void*)shape->paths);
         std::vector<Contour> contours;
         for (const NSVGpath* path = shape->paths; path; path = path->next) {
             if (!filled && !path->closed) {
@@ -345,7 +348,10 @@ std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, st
             }
             if ((total += path->npts / 3) > 20000)
                 throw GeometryError("This drawing is too detailed to import. Simplify it first.");
-            if (auto c = contour(*path))
+            std::fprintf(stderr, "DBG path npts=%d closed=%d p0=%f,%f\n", path->npts, path->closed, path->pts[0], path->pts[1]);
+            auto c = contour(*path);
+            std::fprintf(stderr, "DBG contour ok=%d area=%f\n", int(c.has_value()), c ? c->area : 0.0);
+            if (c)
                 (filled ? contours : outlines).push_back(std::move(*c));
         }
         extrude(contours, shape->fillRule == NSVG_FILLRULE_EVENODD, height, solids, skipped);
