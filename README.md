@@ -17,7 +17,17 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Save and open `.cadproj` projects, with autosave, crash recovery and backups
 - Export STL (binary or text) and STEP
 
-There are no installers yet: you build it from source.
+## Download for Windows (64-bit)
+
+Open the newest successful run on the
+[CI page](https://github.com/SacredHills/tinkerfab/actions/workflows/ci.yml?query=branch%3Amain),
+scroll to **Artifacts** and download `TinkerFab-windows-installer` (or
+`TinkerFab-windows-portable`, which needs no installation). GitHub requires you to
+be signed in, and removes old artifacts after a while. Unzip, then run the setup
+file. It is not code-signed, so Windows SmartScreen may warn: choose
+**More info > Run anyway**.
+
+Linux and macOS have no packages yet: build from source.
 
 ## Build
 

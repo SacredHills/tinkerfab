@@ -61,7 +61,9 @@ has tried this and agrees.
 ## Phase 7: Polish and release
 - [ ] Beginner/advanced modes, tutorial, dark theme, UI scaling
 - [ ] Background geometry work with progress and cancel
-- [ ] Installers: Windows, AppImage/deb/rpm, DMG
+- [~] Windows installer and portable zip, built and smoke-tested in CI (unsigned,
+      no app icon, not yet tried on a real PC)
+- [ ] AppImage/deb/rpm, DMG
 - [ ] User documentation
 
 ## Next tasks, in order
