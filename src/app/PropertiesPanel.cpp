@@ -21,6 +21,7 @@
 #include <QApplication>
 #include <QFontComboBox>
 #include "app/TextShape.h"
+#include "core/Shaping.h"
 
 namespace tf {
 
@@ -105,6 +106,14 @@ PropertiesPanel::PropertiesPanel(Document& doc, Viewport& viewport, QWidget* par
     connect(transparency_, &QSlider::valueChanged, this, [this](int v) {
         edit([v](Node& n) { n.transparency = v / 100.0; });
     });
+
+    smooth_ = new QPushButton("Smooth outline");
+    smooth_->setObjectName("smoothOutline");
+    smooth_->setToolTip("Turn the gentle corners of a pulled-up sketch into curves. "
+                        "Sharp points stay sharp.");
+    layout->addWidget(smooth_);
+    connect(smooth_, &QPushButton::clicked, this,
+            [this] { edit([](Node& n) { n = smoothed(n); }); });
 
     single_ = new QWidget;
     auto* single = new QVBoxLayout(single_);
@@ -275,6 +284,10 @@ void PropertiesPanel::refresh()
             transparency_->setValue(int(std::lround(n->transparency * 100)));
         }
         single_->setVisible(selection.size() == 1);
+        smooth_->setVisible(std::all_of(selection.begin(), selection.end(), [this](NodeId id) {
+            const NodePtr one = doc_.find(id);
+            return one && canSmooth(*one);
+        }));
     }
     if (n && selection.size() == 1) {
         const double unit = millimetersPer(doc_.units);

@@ -45,6 +45,7 @@ private:
     QPushButton* solid_;
     QPushButton* hole_;
     QSlider* transparency_;
+    QPushButton* smooth_; // pulled-up sketches only
     QDoubleSpinBox* size_[3];
     QDoubleSpinBox* position_[3];
     QDoubleSpinBox* rotation_[3];

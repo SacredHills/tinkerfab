@@ -378,6 +378,34 @@ TEST_F(Ui, SmoothCurveToolDrawsRoundedOutlines)
     EXPECT_NEAR(volume(makeExtrudedModel({canvas.outlines()}, 1, true)->brep), 400, 1);
 }
 
+TEST_F(Ui, SmoothOutlineButtonShowsOnlyForSketchedShapes)
+{
+    addCube();
+    auto* button = window.properties().findChild<QPushButton*>("smoothOutline");
+    EXPECT_TRUE(button->isHidden());
+    Node n;
+    n.kind = ShapeKind::Imported;
+    Outline o;
+    o.push_back({10, 0});
+    for (int i = 0; i < 12; ++i) {
+        const double a = i * kPi / 6, b = (i + 1) * kPi / 6;
+        for (double t : {1.0 / 3, 2.0 / 3, 1.0})
+            o.push_back({10 * (std::cos(a) + (std::cos(b) - std::cos(a)) * t),
+                         10 * (std::sin(a) + (std::sin(b) - std::sin(a)) * t)});
+    }
+    n.model = makeExtrudedModel({{o}}, 3, true);
+    n.size = n.model->size;
+    n.position = {40, 0, 1.5};
+    const auto id = doc().add(n);
+    view().setSelection({id});
+    ASSERT_FALSE(button->isHidden());
+    const double before = volume(worldShape(*doc().find(id)));
+    button->click();
+    EXPECT_GT(volume(worldShape(*doc().find(id))), before + 3);
+    doc().undo();
+    EXPECT_NEAR(volume(worldShape(*doc().find(id))), before, 1e-6);
+}
+
 TEST_F(Ui, MeasuringCatchesCornersAndReadsTheDistance)
 {
     addCube();

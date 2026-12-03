@@ -13,6 +13,7 @@ Intel) and an Ubuntu package built by CI.
   newer.
 - Sketch has a Smooth curve tool: click a few points to draw a flowing outline,
   seen while you draw.
+- Properties has a Smooth outline button for shapes pulled up from a sketch.
 - Resizing round shapes is far faster (a sphere step went from about 850 ms to
   about 1 ms on the development machine).
 - Click a size label in the 3D view to type an exact size; labels no longer sit

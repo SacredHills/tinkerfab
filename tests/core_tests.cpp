@@ -1258,3 +1258,44 @@ TEST(Groups, AKeptGroupCanStillBeWeldedWhenItsPartsAllow)
     ASSERT_TRUE(doc.group({kept, cutter}, GroupOp::Combine, &welded));
     EXPECT_NEAR(volume(localShape(*doc.find(welded))), 12000 - 4000, 1e-3);
 }
+
+TEST(Shaping, SmoothOutlineRoundsGentleCornersAndKeepsTheShapeInPlace)
+{
+    // A twelve-sided prism, standing upright and turned, like a sketched fin.
+    Outline o;
+    std::vector<std::array<double, 2>> corners;
+    for (int i = 0; i < 12; ++i)
+        corners.push_back({10 * std::cos(i * kPi / 6), 10 * std::sin(i * kPi / 6)});
+    o.push_back(corners[0]);
+    for (int i = 0; i < 12; ++i) {
+        const auto a = corners[i], b = corners[(i + 1) % 12];
+        for (double t : {1.0 / 3, 2.0 / 3, 1.0})
+            o.push_back({a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t});
+    }
+    Node n;
+    n.kind = ShapeKind::Imported;
+    n.model = makeExtrudedModel({{o}}, 3, true);
+    n.size = n.model->size;
+    n.position = {40, 5, 20};
+    n.rotation = {90, 0, 60};
+    const double before = volume(worldShape(n));
+    const Vec3 middle = worldBounds(n).center();
+
+    const Node round = smoothed(n);
+    EXPECT_GT(volume(worldShape(round)), before + 3);
+    EXPECT_LT(volume(worldShape(round)), kPi * 100 * 3 * 1.01);
+    EXPECT_LT(length(worldBounds(round).center() - middle), 0.05);
+    EXPECT_EQ(round.rotation, n.rotation);
+    EXPECT_THROW(smoothed(round), GeometryError); // already curved
+
+    // A square's corners are sharp, so they stay.
+    Node square = n;
+    square.cache.reset();
+    square.model = makeExtrudedModel(
+        {{{{0, 0}, {3, 0}, {7, 0}, {10, 0}, {10, 3}, {10, 7}, {10, 10},
+           {7, 10}, {3, 10}, {0, 10}, {0, 7}, {0, 3}, {0, 0}}}},
+        5, true);
+    square.size = square.model->size;
+    EXPECT_NEAR(volume(worldShape(smoothed(square))), 500, 0.1);
+    EXPECT_THROW(smoothed(makeShape("cube")), GeometryError);
+}

@@ -1,4 +1,5 @@
 #include "core/Shaping.h"
+#include "core/Import.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -8,6 +9,9 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Face.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -89,6 +93,178 @@ TopoDS_Solid onlySolid(const TopoDS_Shape& shape)
 }
 
 } // namespace
+
+namespace {
+
+using P2 = std::array<double, 2>;
+
+Vec3 outwardNormal(const TopoDS_Face& face, double s, double t)
+{
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    gp_Pnt p;
+    gp_Vec n;
+    BRepGProp_Face(face).Normal(u0 + (u1 - u0) * s, v0 + (v1 - v0) * t, p, n);
+    return n.Magnitude() > 1e-12 ? normalized({n.X(), n.Y(), n.Z()}) : Vec3{};
+}
+
+Vec3 vec(const gp_Pnt& p) { return {p.X(), p.Y(), p.Z()}; }
+
+// The two ends of a shape pulled up along `d`, if that is what this is.
+struct Prism {
+    Vec3 d;
+    double low = 0, high = 0;
+    std::vector<TopoDS_Face> top;
+};
+
+std::optional<Prism> asPrism(const TopoDS_Shape& shape, const Vec3& d)
+{
+    Prism out{d, 1e300, -1e300, {}};
+    std::vector<std::pair<double, TopoDS_Face>> ends;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face face = TopoDS::Face(ex.Current());
+        const bool flat = BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane;
+        const Vec3 n = outwardNormal(face, 0.5, 0.5);
+        if (flat && std::abs(dot(n, d)) > 0.9999) {
+            const TopExp_Explorer corner(face, TopAbs_VERTEX);
+            const double at = dot(vec(BRep_Tool::Pnt(TopoDS::Vertex(corner.Current()))), d);
+            ends.emplace_back(at, face);
+            out.low = std::min(out.low, at);
+            out.high = std::max(out.high, at);
+            continue;
+        }
+        for (double s : {0.1, 0.5, 0.9})
+            if (std::abs(dot(outwardNormal(face, s, 0.5), d)) > 1e-4)
+                return std::nullopt;
+    }
+    if (ends.empty() || out.high - out.low < 1e-6)
+        return std::nullopt;
+    for (const auto& [at, face] : ends) {
+        if (std::abs(at - out.high) < 1e-5)
+            out.top.push_back(face);
+        else if (std::abs(at - out.low) > 1e-5)
+            return std::nullopt; // a step: not one outline pulled up
+    }
+    return out;
+}
+
+bool straight(const TopoDS_Edge& edge)
+{
+    const BRepAdaptor_Curve curve(edge);
+    const double a = curve.FirstParameter(), b = curve.LastParameter();
+    const Vec3 from = vec(curve.Value(a)), along = vec(curve.Value(b)) - from;
+    if (length(along) < 1e-9)
+        return false;
+    for (double t : {0.25, 0.5, 0.75})
+        if (length(cross(vec(curve.Value(a + (b - a) * t)) - from, along)) / length(along) > 1e-4)
+            return false;
+    return true;
+}
+
+// Curves through the corners that turn gently. Handles are a third of their own
+// side, so a short side next to a long one cannot loop.
+Outline rounded(const std::vector<P2>& points)
+{
+    const std::size_t n = points.size();
+    auto minus = [](const P2& a, const P2& b) { return P2{a[0] - b[0], a[1] - b[1]}; };
+    auto unit = [](const P2& a) {
+        const double l = std::hypot(a[0], a[1]);
+        return l > 1e-12 ? P2{a[0] / l, a[1] / l} : P2{0, 0};
+    };
+    std::vector<std::optional<P2>> tangent(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const P2 in = unit(minus(points[i], points[(i + n - 1) % n]));
+        const P2 out = unit(minus(points[(i + 1) % n], points[i]));
+        if (in[0] * out[0] + in[1] * out[1] > std::cos(55 * kPi / 180))
+            tangent[i] = unit({in[0] + out[0], in[1] + out[1]});
+    }
+    Outline result{points[0]};
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t j = (i + 1) % n;
+        const P2 a = points[i], b = points[j], side = minus(b, a);
+        const double third = std::hypot(side[0], side[1]) / 3;
+        result.push_back(tangent[i] ? P2{a[0] + (*tangent[i])[0] * third,
+                                         a[1] + (*tangent[i])[1] * third}
+                                    : P2{a[0] + side[0] / 3, a[1] + side[1] / 3});
+        result.push_back(tangent[j] ? P2{b[0] - (*tangent[j])[0] * third,
+                                         b[1] - (*tangent[j])[1] * third}
+                                    : P2{b[0] - side[0] / 3, b[1] - side[1] / 3});
+        result.push_back(b);
+    }
+    return result;
+}
+
+} // namespace
+
+bool canSmooth(const Node& node)
+{
+    return node.kind == ShapeKind::Imported && node.model && !node.model->isMesh() &&
+           node.text.empty();
+}
+
+Node smoothed(const Node& node)
+{
+    const char* const wrong = "Smooth outline works on shapes pulled up from a sketch's "
+                              "straight lines.";
+    if (!canSmooth(node))
+        throw GeometryError(wrong);
+    try {
+        const TopoDS_Shape shape = localShape(node);
+        std::optional<Prism> prism = asPrism(shape, {0, 0, 1});
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More() && !prism; ex.Next())
+            if (BRepAdaptor_Surface(TopoDS::Face(ex.Current())).GetType() == GeomAbs_Plane)
+                prism = asPrism(shape, outwardNormal(TopoDS::Face(ex.Current()), 0.5, 0.5));
+        if (!prism)
+            throw GeometryError(wrong);
+        const Vec3 d = prism->d;
+        const Vec3 u = std::abs(d.z) > 0.9999 ? Vec3{1, 0, 0} : normalized(cross({0, 0, 1}, d));
+        const Vec3 v = cross(d, u);
+
+        std::vector<Outline> outlines;
+        Bounds flat; // of the new curves, to put them back where they were
+        for (const TopoDS_Face& face : prism->top)
+            for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next()) {
+                std::vector<P2> points;
+                for (BRepTools_WireExplorer e(TopoDS::Wire(w.Current()), face); e.More();
+                     e.Next()) {
+                    if (!straight(e.Current()))
+                        throw GeometryError("This outline already has curves.");
+                    const Vec3 p = vec(BRep_Tool::Pnt(e.CurrentVertex()));
+                    points.push_back({dot(p, u), dot(p, v)});
+                }
+                if (points.size() < 3)
+                    throw GeometryError(wrong);
+                outlines.push_back(rounded(points));
+                const Outline& o = outlines.back();
+                for (std::size_t i = 0; i + 3 < o.size(); i += 3)
+                    for (int k = 0; k <= 200; ++k) {
+                        const double t = k / 200.0, s = 1 - t;
+                        auto at = [&](int c) {
+                            return s * s * s * o[i][c] + 3 * s * s * t * o[i + 1][c] +
+                                   3 * s * t * t * o[i + 2][c] + t * t * t * o[i + 3][c];
+                        };
+                        flat.add(Vec3{at(0), at(1), 0});
+                    }
+            }
+
+        const auto pulled = makeExtrudedModel({outlines}, prism->high - prism->low, true);
+        Affine back;
+        for (int r = 0; r < 3; ++r)
+            back.linear.m[r] = {u[r], v[r], d[r]};
+        const Vec3 middle = flat.center();
+        back.translation = u * middle.x + v * middle.y + d * ((prism->low + prism->high) / 2);
+        const TopoDS_Shape result = applyAffine(pulled->brep, back);
+
+        Node out = node;
+        out.cache.reset();
+        out.model = makeBrepModel(result);
+        out.size = out.model->size;
+        out.position = node.transform().apply(exactBounds(result).center());
+        return out;
+    } catch (const Standard_Failure&) {
+        throw GeometryError("This outline could not be smoothed.");
+    }
+}
 
 std::vector<EdgeLine> sharpEdges(const Node& node)
 {

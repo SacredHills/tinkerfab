@@ -14,6 +14,14 @@ std::vector<EdgeLine> sharpEdges(const Node& node);
 // The object with those edges rounded (or cut flat), as a new solid in place.
 Node finishEdges(const Node& node, const std::vector<int>& edges, double size, bool bevel);
 
+// ---- Smooth outline ----
+
+// True for objects that may have been pulled up from an outline.
+bool canSmooth(const Node& node);
+// A pulled-up shape with the gentle corners of its outline turned into curves.
+// Corners that turn sharply (over 55 degrees) stay sharp.
+Node smoothed(const Node& node);
+
 // ---- Hollow out ----
 
 enum class OpenSide { None, Top, Bottom, Front, Back, Left, Right };
