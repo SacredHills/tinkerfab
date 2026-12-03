@@ -11,5 +11,6 @@ export. Windows installer and portable zip built by CI.
   about 1 ms on the development machine).
 - Click a size label in the 3D view to type an exact size; labels no longer sit
   under handles.
-- Gunmetal grey theme, selectable 3D view background colour, and a clickable
-  height-above-ground number next to the up arrow.
+- Gunmetal grey theme and selectable 3D view background colour.
+- The object's height is shown, and typed, beside the top height handle. Height
+  above the ground is set with the up arrow or "Z (bottom)".

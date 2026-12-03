@@ -29,9 +29,7 @@ struct Handle {
     bool behind = false;
 };
 
-// A clickable number next to the selected object. Axis 0-2 is a size; kElevation
-// is the height of its underside above the ground.
-constexpr int kElevation = 3;
+// A clickable size next to the selected object (axis 0 width, 1 depth, 2 height).
 struct DimensionLabel {
     int axis;
     QRectF rect;

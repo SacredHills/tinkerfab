@@ -197,12 +197,22 @@ TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
 {
     addCube();
     const auto labels = view().dimensionLabels();
-    ASSERT_EQ(labels.size(), 4u); // width, depth, height, elevation
+    ASSERT_EQ(labels.size(), 3u);
+    auto labelFor = [&](int axis) {
+        for (const auto& label : view().dimensionLabels())
+            if (label.axis == axis)
+                return label;
+        ADD_FAILURE() << "no label for axis " << axis;
+        return DimensionLabel{axis, {}, {}};
+    };
+    // The height number must sit beside the handle that changes the height.
+    EXPECT_EQ(labelFor(2).text, "Height 20 mm");
+    EXPECT_LT(QLineF(labelFor(2).rect.center(), handle(HandleType::Height).screen).length(), 90);
     for (const auto& label : labels)
         for (const Handle& h : view().handles())
             EXPECT_FALSE(label.rect.contains(h.screen)) << "a handle covers a size label";
 
-    click(labels[0].rect.center());
+    click(labelFor(0).rect.center());
     QLineEdit* editor = view().dimensionEditor();
     ASSERT_TRUE(editor && editor->isVisible());
     editor->setText("35");
@@ -210,17 +220,13 @@ TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
     EXPECT_EQ(only()->size.x, 35);
     EXPECT_FALSE(editor->isVisible());
 
-    view().editDimension(2);
+    click(labelFor(2).rect.center());
+    ASSERT_TRUE(editor->isVisible());
+    EXPECT_EQ(editor->text(), "20 mm");
     editor->setText("1 in");
     QTest::keyClick(editor, Qt::Key_Return);
     EXPECT_NEAR(only()->size.z, 25.4, 1e-9);
     EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-9);
-
-    view().editDimension(kElevation);
-    editor->setText("12");
-    QTest::keyClick(editor, Qt::Key_Return);
-    EXPECT_NEAR(worldBounds(*only()).min.z, 12, 1e-9);
-    EXPECT_NEAR(only()->size.z, 25.4, 1e-9);
 
     view().editDimension(1);
     editor->setText("99");

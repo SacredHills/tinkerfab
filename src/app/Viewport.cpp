@@ -362,50 +362,66 @@ std::vector<DimensionLabel> Viewport::dimensionLabels() const
     const QPointF middle = project(single->position);
     const auto taken = handles();
 
-    const Vec3 anchors[3] = {{half.x * 0.5, sy * half.y, -half.z},
-                             {sx * half.x, half.y * 0.5, -half.z},
-                             {-sx * half.x, sy * half.y, 0}};
-    for (int axis = 0; axis < 3; ++axis) {
-        const QString text = QString("%1 %2")
-                                 .arg(std::round(dim[axis] / unit * 1000) / 1000)
-                                 .arg(unitSuffix(doc_.units));
+    auto makeRect = [this](const QString& text) {
+        QRectF rect = fontMetrics().boundingRect(text);
+        rect.adjust(-8, -5, 8, 5);
+        return rect;
+    };
+    auto keepInside = [this](QRectF& rect) { // off screen it could not be clicked
+        rect.moveLeft(std::clamp(rect.left(), 4.0, std::max(4.0, width() - rect.width() - 4)));
+        rect.moveTop(std::clamp(rect.top(), 4.0, std::max(4.0, height() - rect.height() - 4)));
+    };
+    auto blocked = [&](const QRectF& rect, double margin) {
+        const QRectF clear = rect.adjusted(-margin, -margin, margin, margin);
+        return std::any_of(taken.begin(), taken.end(),
+                           [&](const Handle& h) { return clear.contains(h.screen); }) ||
+               std::any_of(out.begin(), out.end(), [&](const DimensionLabel& other) {
+                   return rect.intersects(other.rect);
+               });
+    };
+    auto number = [&](double mm) {
+        return QString("%1 %2")
+            .arg(std::round(mm / unit * 1000) / 1000)
+            .arg(unitSuffix(doc_.units));
+    };
+
+    // Height sits right beside the top handle that changes it.
+    for (const Handle& h : taken) {
+        if (h.type != HandleType::Height)
+            continue;
+        const QString text = "Height " + number(dim.z);
+        QRectF rect = makeRect(text);
+        // Closest free spot: right of the handle, above the lift arrow, left.
+        const double side = rect.width() / 2 + 14;
+        const QPointF spots[] = {{side, 0}, {0, -52}, {-side, 0}, {side, -30},
+                                 {-side, -30}, {0, -78}, {0, 30}};
+        for (const QPointF& spot : spots) {
+            rect.moveCenter(h.screen + spot);
+            keepInside(rect);
+            if (!blocked(rect, 4))
+                break;
+        }
+        out.push_back({2, rect, text});
+    }
+
+    // Width and depth sit outside the bottom edges they measure.
+    const Vec3 anchors[2] = {{half.x * 0.5, sy * half.y, -half.z},
+                             {sx * half.x, half.y * 0.5, -half.z}};
+    for (int axis = 0; axis < 2; ++axis) {
+        const QString text = number(dim[axis]);
         const QPointF at = project(single->position + r * anchors[axis]);
         QPointF away = at - middle;
         const double len = std::hypot(away.x(), away.y());
         away = len > 1 ? away / len : QPointF(0, 1);
-        QRectF rect = fontMetrics().boundingRect(text);
-        rect.adjust(-8, -5, 8, 5);
+        QRectF rect = makeRect(text);
         // Move outwards until no handle or other label is underneath.
         for (int step = 0; step < 12; ++step) {
             rect.moveCenter(at + away * (36.0 + step * 14));
-            // Stay inside the view, where it can be clicked.
-            rect.moveLeft(std::clamp(rect.left(), 4.0, std::max(4.0, width() - rect.width() - 4)));
-            rect.moveTop(std::clamp(rect.top(), 4.0, std::max(4.0, height() - rect.height() - 4)));
-            const QRectF clear = rect.adjusted(-10, -10, 10, 10);
-            const bool blocked =
-                std::any_of(taken.begin(), taken.end(),
-                            [&](const Handle& h) { return clear.contains(h.screen); }) ||
-                std::any_of(out.begin(), out.end(), [&](const DimensionLabel& other) {
-                    return rect.intersects(other.rect);
-                });
-            if (!blocked)
+            keepInside(rect);
+            if (!blocked(rect, 10))
                 break;
         }
         out.push_back({axis, rect, text});
-    }
-    for (const Handle& h : taken) {
-        if (h.type != HandleType::Lift)
-            continue;
-        const double bottom = worldBounds(*single).min.z;
-        const QString text = QString::fromUtf8("\u2191 %1 %2")
-                                 .arg(std::round(bottom / unit * 1000) / 1000)
-                                 .arg(unitSuffix(doc_.units));
-        QRectF rect = fontMetrics().boundingRect(text);
-        rect.adjust(-8, -5, 8, 5);
-        rect.moveCenter(h.screen + QPointF(rect.width() / 2 + 18, -6));
-        rect.moveLeft(std::clamp(rect.left(), 4.0, std::max(4.0, width() - rect.width() - 4)));
-        rect.moveTop(std::clamp(rect.top(), 4.0, std::max(4.0, height() - rect.height() - 4)));
-        out.push_back({kElevation, rect, text});
     }
     return out;
 }
@@ -427,7 +443,8 @@ void Viewport::editDimension(int axis)
         QRectF box(0, 0, std::max(label.rect.width() + 24, 90.0), 28);
         box.moveCenter(label.rect.center());
         editor_->setGeometry(box.toRect());
-        const QString value = axis == kElevation ? label.text.mid(2) : label.text;
+        // The height label carries a word in front of its number.
+        const QString value = axis == 2 ? label.text.section(' ', 1) : label.text;
         editor_->setText(value);
         // Select just the number, so typing keeps the unit.
         editor_->setSelection(0, int(value.indexOf(' ')));
@@ -470,12 +487,7 @@ void Viewport::applyTypedDimension()
         return;
     }
     const bool uniform = lockProportions;
-    applyEdit({id}, [&](Node& n) {
-        if (axis == kElevation)
-            n.position.z += value * unit - worldBounds(n).min.z;
-        else
-            resizeOnFloor(n, axis, value * unit, uniform);
-    });
+    applyEdit({id}, [&](Node& n) { resizeOnFloor(n, axis, value * unit, uniform); });
 }
 
 bool Viewport::eventFilter(QObject* watched, QEvent* event)
