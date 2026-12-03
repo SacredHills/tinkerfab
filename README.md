@@ -1,0 +1,67 @@
+# TinkerFab
+
+A desktop 3D modeling app that aims for the simplicity of Tinkercad on top of a
+real CAD kernel (Open CASCADE). C++20, Qt 6, OpenGL 3.3.
+
+**Status: early (0.1.0).** Basic modeling works. Much of the long-term plan is not
+built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what is.
+
+## What works today
+
+- Drag any of 12 basic shapes into the workspace
+- Move, resize and rotate with on-screen handles, or type exact values (mm, cm, in, ft)
+- Colours, transparency, solid/hole
+- Group (union with holes cut out), keep-only-overlap, ungroup
+- Align, space evenly, mirror, duplicate, copy/paste, lock, hide, rename
+- Undo/redo
+- Save and open `.cadproj` projects, with autosave, crash recovery and backups
+- Export STL (binary or text) and STEP
+
+There are no installers yet: you build it from source.
+
+## Build
+
+### Linux (Ubuntu 24.04)
+
+```sh
+sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6opengl6-dev \
+  libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
+  libocct-data-exchange-dev libtbb-dev libgtest-dev libspdlog-dev nlohmann-json3-dev
+cmake -S . -B build -G Ninja
+cmake --build build
+./build/tinkerfab
+```
+
+### Windows and macOS (conda-forge)
+
+Install [micromamba](https://mamba.readthedocs.io/) or Miniforge. On Windows also
+install the Visual Studio C++ build tools and use a developer prompt; on macOS the
+Xcode command line tools.
+
+```sh
+micromamba create -f environment.yml
+micromamba activate tinkerfab
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+Run `build/tinkerfab.exe` (Windows) or `open build/tinkerfab.app` (macOS).
+
+## Using it
+
+Rotate the view with right-drag, pan with middle-drag (or Shift + right-drag), zoom
+with the wheel. To make a hole, select a shape, press **Hole**, select it together
+with a solid and press **Group**. *Help > Controls* lists the rest.
+
+## Dependencies and licenses
+
+| Library | License |
+|---|---|
+| Qt 6 | LGPL-3.0 (or GPL / commercial) |
+| Open CASCADE Technology | LGPL-2.1 with OCCT exception |
+| spdlog, nlohmann/json | MIT |
+| GoogleTest (tests only) | BSD-3-Clause |
+
+Qt and OCCT are linked dynamically. Binary releases must ship their license texts
+and let users replace those libraries. This project itself does not have a license
+yet; the owner needs to choose one.

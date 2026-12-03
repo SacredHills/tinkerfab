@@ -1,0 +1,321 @@
+#include "app/MainWindow.h"
+#include "app/ObjectTree.h"
+#include "app/PropertiesPanel.h"
+#include "app/ShapeLibrary.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QListWidget>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QSurfaceFormat>
+#include <QTemporaryDir>
+#include <gtest/gtest.h>
+
+using namespace tf;
+
+namespace {
+
+class Ui : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        window.resize(1200, 800);
+        window.show();
+        QApplication::processEvents();
+    }
+    void TearDown() override { window.document().markSaved(); }
+
+    Viewport& view() { return window.viewport(); }
+    Document& doc() { return window.document(); }
+
+    void mouse(QEvent::Type type, QPointF at, Qt::MouseButton button, Qt::MouseButtons held,
+               Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        QMouseEvent e(type, at, view().mapToGlobal(at), button, held, mods);
+        QApplication::sendEvent(&view(), &e);
+    }
+    void drag(QPointF from, QPointF to, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton, mods);
+        mouse(QEvent::MouseMove, (from + to) / 2, Qt::NoButton, Qt::LeftButton, mods);
+        mouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, mods);
+        mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, mods);
+    }
+    void click(QPointF at, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        mouse(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, mods);
+        mouse(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, mods);
+    }
+    NodePtr addCube(double x = 0, double y = 0)
+    {
+        Node n = makeShape("cube");
+        n.position = {x, y, 10};
+        const NodeId id = doc().add(n);
+        view().setSelection({id});
+        return doc().find(id);
+    }
+    NodePtr only() { return doc().nodes().front(); }
+    Handle handle(HandleType type, int sx = 0, int sy = 0, int axis = 2)
+    {
+        for (const Handle& h : view().handles())
+            if (h.type == type && (type != HandleType::Resize || (h.sx == sx && h.sy == sy)) &&
+                (type != HandleType::Rotate || h.axis == axis))
+                return h;
+        ADD_FAILURE() << "handle not found";
+        return {type, 0, 0, 2, {}, false};
+    }
+    QDoubleSpinBox* field(const char* name)
+    {
+        return window.properties().findChild<QDoubleSpinBox*>(name);
+    }
+
+    MainWindow window;
+};
+
+} // namespace
+
+TEST_F(Ui, DroppingALibraryShapeCreatesItOnTheFloor)
+{
+    QMimeData mime;
+    mime.setData(kShapeMimeType, "cylinder");
+    const QPointF at = view().project({30, 20, 0});
+    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&view(), &enter);
+    QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&view(), &drop);
+
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    EXPECT_EQ(only()->kind, ShapeKind::Cylinder);
+    EXPECT_NEAR(only()->position.x, 30, 1.01);
+    EXPECT_NEAR(only()->position.y, 20, 1.01);
+    EXPECT_NEAR(only()->position.z, 10, 1e-9);
+    EXPECT_EQ(view().selection().count(only()->id), 1u);
+}
+
+TEST_F(Ui, LibraryHasEveryShapeAndSearches)
+{
+    QListWidget* list = window.library().list();
+    ASSERT_EQ(list->count(), 12);
+    window.library().setFilter("box");
+    int shown = 0;
+    for (int i = 0; i < list->count(); ++i)
+        shown += !list->item(i)->isHidden();
+    EXPECT_EQ(shown, 2); // Box, Rounded box
+}
+
+TEST_F(Ui, ClickSelectsAndEmptySpaceDeselects)
+{
+    const auto a = addCube(-30, 0);
+    const auto b = addCube(30, 0);
+    click(view().project({-30, 0, 20}));
+    EXPECT_EQ(view().selection(), (Document::Ids{a->id}));
+    click(view().project({30, 0, 20}), Qt::ShiftModifier);
+    EXPECT_EQ(view().selection(), (Document::Ids{a->id, b->id}));
+    click({20, 20});
+    EXPECT_TRUE(view().selection().empty());
+}
+
+TEST_F(Ui, DraggingAnObjectMovesItAsOneUndoStep)
+{
+    addCube();
+    view().setView(StandardView::Top);
+    const QPointF from = view().project({0, 0, 20});
+    drag(from, view().project({25, 10, 20}));
+    EXPECT_NEAR(only()->position.x, 25, 1.01);
+    EXPECT_NEAR(only()->position.y, 10, 1.01);
+    window.action("undo")->trigger();
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    EXPECT_EQ(only()->position.x, 0);
+    window.action("redo")->trigger();
+    EXPECT_NEAR(only()->position.x, 25, 1.01);
+}
+
+TEST_F(Ui, CornerHandleResizesAndKeepsTheOppositeCorner)
+{
+    addCube();
+    const QPointF from = handle(HandleType::Resize, 1, -1).screen;
+    drag(from, view().project({20, -15, 0}));
+    EXPECT_NEAR(only()->size.x, 30, 1.01);
+    EXPECT_NEAR(only()->size.y, 25, 1.01);
+    EXPECT_EQ(only()->size.z, 20);
+    const Bounds b = worldBounds(*only());
+    EXPECT_NEAR(b.min.x, -10, 1e-6);
+    EXPECT_NEAR(b.max.y, 10, 1e-6);
+}
+
+TEST_F(Ui, HeightHandleAndUniformResize)
+{
+    addCube();
+    drag(handle(HandleType::Height).screen, view().project({0, 0, 35}));
+    EXPECT_NEAR(only()->size.z, 35, 1.01);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-6);
+    doc().undo();
+    drag(handle(HandleType::Height).screen, view().project({0, 0, 40}), Qt::ShiftModifier);
+    EXPECT_NEAR(only()->size.x, only()->size.z, 1e-6);
+    EXPECT_NEAR(only()->size.x, 40, 1.01);
+}
+
+TEST_F(Ui, LiftAndRotateHandles)
+{
+    addCube();
+    const Handle lift = handle(HandleType::Lift);
+    const double dy = view().project({0, 0, 15}).y() - view().project({0, 0, 0}).y();
+    drag(lift.screen, lift.screen + QPointF(0, dy));
+    EXPECT_NEAR(only()->position.z, 25, 2.01);
+
+    view().setView(StandardView::Top);
+    const QPointF center = view().project(only()->position);
+    const QPointF knob = handle(HandleType::Rotate).screen;
+    const QPointF r = knob - center;
+    drag(knob, center + QPointF(r.y(), -r.x())); // 90° counter-clockwise
+    EXPECT_NEAR(only()->rotation.z, 90, 1e-6);
+}
+
+TEST_F(Ui, TypingExactValuesChangesTheModel)
+{
+    addCube();
+    field("width")->setValue(42.5);
+    EXPECT_EQ(only()->size.x, 42.5);
+    field("z")->setValue(5);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 5, 1e-6);
+    field("rz")->setValue(30);
+    EXPECT_EQ(only()->rotation.z, 30);
+    window.properties().findChild<QCheckBox*>("lockProportions")->setChecked(true);
+    field("height")->setValue(40);
+    EXPECT_NEAR(only()->size.x, 85, 1e-9);
+}
+
+TEST_F(Ui, UnitsOnlyChangeTheDisplay)
+{
+    addCube();
+    doc().units = Units::Inches;
+    window.properties().refresh();
+    EXPECT_NEAR(field("width")->value(), 20 / 25.4, 1e-3);
+    EXPECT_EQ(only()->size.x, 20);
+    field("width")->setValue(1);
+    EXPECT_NEAR(only()->size.x, 25.4, 1e-9);
+}
+
+TEST_F(Ui, HolePlusGroupCutsAndUngroupRestores)
+{
+    const auto block = addCube();
+    Node pin = makeShape("cylinder");
+    pin.size = {8, 8, 40};
+    pin.position.z = 10;
+    pin.hole = true;
+    const NodeId hole = doc().add(pin);
+    view().setSelection({block->id, hole});
+    window.action("group")->trigger();
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    EXPECT_NEAR(volume(worldShape(*only())), 8000 - kPi * 16 * 20, 1e-3);
+    EXPECT_TRUE(window.action("ungroup")->isEnabled());
+    window.action("ungroup")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 2u);
+    EXPECT_EQ(view().selection().size(), 2u);
+}
+
+TEST_F(Ui, DuplicateCopyPasteDelete)
+{
+    addCube();
+    window.action("duplicate")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 2u);
+    window.action("copy")->trigger();
+    window.action("paste")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 3u);
+    window.action("selectAll")->trigger();
+    window.action("delete")->trigger();
+    EXPECT_TRUE(doc().nodes().empty());
+    EXPECT_TRUE(view().selection().empty());
+}
+
+TEST_F(Ui, ObjectTreeStaysInStepWithTheViewport)
+{
+    const auto a = addCube(-30, 0);
+    addCube(30, 0);
+    ObjectTree& tree = window.objectTree();
+    ASSERT_EQ(tree.topLevelItemCount(), 2);
+    EXPECT_FALSE(tree.topLevelItem(0)->isSelected());
+    EXPECT_TRUE(tree.topLevelItem(1)->isSelected());
+    tree.topLevelItem(1)->setSelected(false);
+    tree.topLevelItem(0)->setSelected(true);
+    EXPECT_EQ(view().selection(), (Document::Ids{a->id}));
+
+    tree.topLevelItem(0)->setCheckState(1, Qt::Unchecked);
+    QApplication::processEvents();
+    EXPECT_FALSE(doc().nodes()[0]->visible);
+    EXPECT_TRUE(view().selection().empty());
+}
+
+TEST_F(Ui, UndoDuringADragStopsTheDrag)
+{
+    addCube();
+    view().setView(StandardView::Top);
+    const QPointF from = view().project({0, 0, 20});
+    mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    mouse(QEvent::MouseMove, view().project({20, 0, 20}), Qt::NoButton, Qt::LeftButton);
+    window.action("undo")->trigger(); // undoes the add; the drag is cancelled
+    mouse(QEvent::MouseMove, view().project({30, 0, 20}), Qt::NoButton, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, from, Qt::LeftButton, Qt::NoButton);
+    EXPECT_TRUE(doc().nodes().empty());
+    EXPECT_FALSE(doc().inInteraction());
+}
+
+TEST_F(Ui, SavedProjectOpensInAnotherWindow)
+{
+    QTemporaryDir dir;
+    addCube(15, 5);
+    const QString path = dir.filePath("two words ü.cadproj");
+    ASSERT_TRUE(saveProject(doc(), view().camera(), std::filesystem::path(path.toStdU16String())));
+    MainWindow other;
+    ASSERT_TRUE(other.openFile(path));
+    ASSERT_EQ(other.document().nodes().size(), 1u);
+    EXPECT_EQ(other.document().nodes()[0]->position.x, 15);
+    EXPECT_FALSE(other.document().isModified());
+}
+
+TEST_F(Ui, ViewportRendersTheSceneWithOpenGL)
+{
+    view().setView(StandardView::Top);
+    const QImage empty = view().grabFramebuffer();
+    addCube();
+    const QImage image = view().grabFramebuffer();
+    ASSERT_FALSE(image.isNull());
+    const QPointF at = view().project({3, 3, 20}) * image.devicePixelRatio();
+    const QColor pixel = image.pixelColor(at.toPoint());
+    EXPECT_GT(pixel.red(), 120) << "the red cube should be drawn here";
+    EXPECT_LT(pixel.blue(), 100);
+    EXPECT_NE(pixel, empty.pixelColor(at.toPoint()));
+}
+
+TEST_F(Ui, AutosaveWritesAndClearsARecoveryFile)
+{
+    QTemporaryDir dir;
+    MainWindow other(dir.path());
+    other.document().add(makeShape("cube"));
+    other.autosave();
+    EXPECT_EQ(QDir(dir.path()).entryList({"*.cadproj"}).size(), 1);
+    other.document().markSaved();
+    other.autosave();
+    EXPECT_TRUE(QDir(dir.path()).entryList({"*.cadproj"}).isEmpty());
+}
+
+int main(int argc, char** argv)
+{
+    // The same surface format as the application, so the real GL path runs.
+    QSurfaceFormat format;
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    format.setDepthBufferSize(24);
+    format.setStencilBufferSize(8);
+    QSurfaceFormat::setDefaultFormat(format);
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("TinkerFabTests");
+    QApplication::setApplicationName("TinkerFabTests");
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

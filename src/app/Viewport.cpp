@@ -1,0 +1,1170 @@
+#include "app/Viewport.h"
+
+#include <QDragEnterEvent>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QPainter>
+#include <QPainterPath>
+#include <QWheelEvent>
+#include <spdlog/spdlog.h>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace tf {
+
+namespace {
+
+constexpr double kFov = 35.0;
+constexpr double kHandleRadius = 9.0;
+const QColor kAccent(32, 132, 255);
+
+QVector3D qv(const Vec3& v) { return {float(v.x), float(v.y), float(v.z)}; }
+
+const char* const kVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+uniform mat4 mvp;
+uniform mat4 model;
+uniform mat3 normalMatrix;
+uniform vec2 offset;
+out vec3 vNormal;
+out vec3 vWorld;
+void main() {
+    vNormal = normalMatrix * normal;
+    vWorld = (model * vec4(position, 1.0)).xyz;
+    gl_Position = mvp * vec4(position, 1.0);
+    gl_Position.xy += offset * gl_Position.w;
+})";
+
+const char* const kFragmentShader = R"(#version 330 core
+in vec3 vNormal;
+in vec3 vWorld;
+uniform vec4 color;
+uniform vec3 viewDir;
+uniform int mode; // 0 flat, 1 lit, 2 hole
+out vec4 fragColor;
+void main() {
+    if (mode == 0) { fragColor = color; return; }
+    vec3 n = normalize(vNormal);
+    if (dot(n, viewDir) < 0.0) n = -n;
+    float key = max(dot(n, normalize(vec3(-0.4, -0.7, 0.8))), 0.0);
+    float fill = max(dot(n, viewDir), 0.0);
+    vec3 shaded = color.rgb * (0.42 + 0.40 * key + 0.22 * fill);
+    if (mode == 2) {
+        float stripe = step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) / 3.0));
+        shaded *= mix(0.88, 1.08, stripe);
+    }
+    fragColor = vec4(shaded, color.a);
+})";
+
+} // namespace
+
+struct Viewport::Gpu {
+    struct Buffers {
+        QOpenGLVertexArrayObject faces, edges;
+        QOpenGLBuffer faceBuffer, edgeBuffer;
+        int faceCount = 0, edgeCount = 0;
+    };
+    QOpenGLShaderProgram program;
+    std::map<std::uint64_t, std::unique_ptr<Buffers>> meshes;
+    QOpenGLVertexArrayObject gridVao;
+    QOpenGLBuffer gridBuffer;
+    int minorCount = 0, majorCount = 0; // grid vertices; the 3 axes follow
+};
+
+Viewport::Viewport(Document& doc, QWidget* parent) : QOpenGLWidget(parent), doc_(doc)
+{
+    camera_.yaw = -65;
+    camera_.pitch = 32;
+    camera_.distance = 220;
+    setAcceptDrops(true);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(400, 300);
+    toastTimer_.setSingleShot(true);
+    connect(&toastTimer_, &QTimer::timeout, this, [this] {
+        toast_.clear();
+        update();
+    });
+}
+
+Viewport::~Viewport()
+{
+    if (gpu_ && context()) {
+        makeCurrent();
+        gpu_.reset();
+        doneCurrent();
+    }
+}
+
+void Viewport::showMessage(const QString& text)
+{
+    toast_ = text;
+    toastTimer_.start(6000);
+    emit message(text);
+    update();
+}
+
+void Viewport::setSelection(const Document::Ids& ids)
+{
+    if (ids == selection_)
+        return;
+    selection_ = ids;
+    emit selectionChanged();
+    update();
+}
+
+void Viewport::pruneSelection()
+{
+    Document::Ids kept;
+    for (NodeId id : selection_)
+        if (const auto n = doc_.find(id); n && n->visible)
+            kept.insert(id);
+    setSelection(kept);
+}
+
+// ---- camera ---------------------------------------------------------------
+
+Vec3 Viewport::eyeDirection() const
+{
+    const double y = camera_.yaw * kPi / 180, p = camera_.pitch * kPi / 180;
+    return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
+}
+
+Vec3 Viewport::upVector() const
+{
+    const double y = camera_.yaw * kPi / 180, p = camera_.pitch * kPi / 180;
+    return {-std::sin(p) * std::cos(y), -std::sin(p) * std::sin(y), std::cos(p)};
+}
+
+Vec3 Viewport::eye() const { return camera_.target + eyeDirection() * camera_.distance; }
+
+QMatrix4x4 Viewport::viewProjection() const
+{
+    const float aspect = float(std::max(width(), 1)) / float(std::max(height(), 1));
+    const float nearPlane = float(std::max(camera_.distance * 0.01, 0.1));
+    const float farPlane = float(camera_.distance * 20 + 2000);
+    QMatrix4x4 projection;
+    if (camera_.orthographic) {
+        const float h = float(camera_.distance * std::tan(kFov * kPi / 360));
+        projection.ortho(-h * aspect, h * aspect, -h, h, -farPlane, farPlane);
+    } else {
+        projection.perspective(float(kFov), aspect, nearPlane, farPlane);
+    }
+    QMatrix4x4 view;
+    view.lookAt(qv(eye()), qv(camera_.target), qv(upVector()));
+    return projection * view;
+}
+
+QPointF Viewport::project(const Vec3& world) const
+{
+    const QVector4D clip = viewProjection() * QVector4D(qv(world), 1);
+    if (clip.w() <= 1e-6f && !camera_.orthographic)
+        return {-1e6, -1e6}; // behind the camera
+    return {(clip.x() / clip.w() + 1) * 0.5 * width(), (1 - clip.y() / clip.w()) * 0.5 * height()};
+}
+
+Viewport::Ray Viewport::rayAt(const QPointF& s) const
+{
+    const Vec3 forward = eyeDirection() * -1.0, up = upVector(), right = cross(forward, up);
+    const double x = (2 * s.x() / std::max(width(), 1) - 1), y = (1 - 2 * s.y() / std::max(height(), 1));
+    const double aspect = double(std::max(width(), 1)) / std::max(height(), 1);
+    const double half = std::tan(kFov * kPi / 360);
+    if (camera_.orthographic) {
+        const Vec3 origin = eye() + right * (x * half * aspect * camera_.distance) +
+                            up * (y * half * camera_.distance) - forward * 5000;
+        return {origin, forward};
+    }
+    return {eye(), normalized(forward + right * (x * half * aspect) + up * (y * half))};
+}
+
+double Viewport::worldPerPixel(const Vec3& at) const
+{
+    const double depth = camera_.orthographic ? camera_.distance : length(at - eye());
+    return 2 * depth * std::tan(kFov * kPi / 360) / std::max(height(), 1);
+}
+
+void Viewport::setCamera(const CameraState& c)
+{
+    camera_ = c;
+    camera_.distance = std::clamp(camera_.distance, 2.0, 50000.0);
+    camera_.pitch = std::clamp(camera_.pitch, -90.0, 90.0);
+    emit cameraChanged();
+    update();
+}
+
+void Viewport::setView(StandardView view)
+{
+    CameraState c = camera_;
+    switch (view) {
+    case StandardView::Home: c.yaw = -65, c.pitch = 32; break;
+    case StandardView::Top: c.yaw = -90, c.pitch = 90; break;
+    case StandardView::Bottom: c.yaw = -90, c.pitch = -90; break;
+    case StandardView::Front: c.yaw = -90, c.pitch = 0; break;
+    case StandardView::Back: c.yaw = 90, c.pitch = 0; break;
+    case StandardView::Right: c.yaw = 0, c.pitch = 0; break;
+    case StandardView::Left: c.yaw = 180, c.pitch = 0; break;
+    }
+    setCamera(c);
+}
+
+void Viewport::setOrthographic(bool on)
+{
+    CameraState c = camera_;
+    c.orthographic = on;
+    setCamera(c);
+}
+
+void Viewport::frame(bool selectionOnly)
+{
+    Bounds all;
+    for (const auto& n : doc_.nodes())
+        if (n->visible && (!selectionOnly || selection_.empty() || selection_.count(n->id)))
+            all.add(worldBounds(*n));
+    CameraState c = camera_;
+    c.target = all.valid() ? all.center() : Vec3{};
+    const double radius = all.valid() ? length(all.size()) / 2 : 60;
+    c.distance = std::max(radius / std::sin(kFov * kPi / 360) * 1.2, 40.0);
+    setCamera(c);
+}
+
+// ---- picking and handles --------------------------------------------------
+
+NodeId Viewport::pick(const QPointF& screen, Vec3* hit) const
+{
+    const Ray ray = rayAt(screen);
+    NodeId best = 0;
+    double bestT = 1e300;
+    for (const auto& n : doc_.nodes()) {
+        if (!n->visible)
+            continue;
+        if (const auto t = intersectRay(*n, ray.origin, ray.dir); t && *t < bestT) {
+            bestT = *t;
+            best = n->id;
+        }
+    }
+    if (best && hit)
+        *hit = ray.origin + ray.dir * bestT;
+    return best;
+}
+
+NodePtr Viewport::singleEditable() const
+{
+    if (selection_.size() != 1)
+        return nullptr;
+    const auto n = doc_.find(*selection_.begin());
+    return n && n->visible && !n->locked ? n : nullptr;
+}
+
+std::vector<Handle> Viewport::handles() const
+{
+    std::vector<Handle> out;
+    if (selection_.empty())
+        return out;
+    Bounds all;
+    for (NodeId id : selection_) {
+        const auto n = doc_.find(id);
+        if (!n || n->locked || !n->visible)
+            return {};
+        const Mesh& mesh = localMesh(*n);
+        const Affine a = n->transform();
+        for (int corner = 0; corner < 8; ++corner)
+            all.add(a.apply({corner & 1 ? mesh.bounds.max.x : mesh.bounds.min.x,
+                             corner & 2 ? mesh.bounds.max.y : mesh.bounds.min.y,
+                             corner & 4 ? mesh.bounds.max.z : mesh.bounds.min.z}));
+    }
+
+    const Vec3 c = all.center();
+    const double px = worldPerPixel(c);
+    auto add = [&](HandleType type, const Vec3& at, int sx = 0, int sy = 0, int axis = 2) {
+        out.push_back({type, sx, sy, axis, project(at)});
+    };
+    // An arrow pointing at the camera cannot be dragged, and would sit on top
+    // of the object and swallow clicks meant for it.
+    const Vec3 view = eyeDirection();
+    auto usable = [&](const Vec3& axis) { return std::abs(dot(axis, view)) < 0.95; };
+
+    if (const auto n = singleEditable()) {
+        const Vec3 half = dimensions(*n) * 0.5;
+        const Mat3 r = rotationMatrix(n->rotation);
+        auto at = [&](double x, double y, double z) {
+            return n->position + r * Vec3{x * half.x, y * half.y, z * half.z};
+        };
+        const Vec3 local = r.inverse() * view;
+        for (int sx = -1; sx <= 1; ++sx)
+            for (int sy = -1; sy <= 1; ++sy)
+                if (sx || sy) {
+                    add(HandleType::Resize, at(sx, sy, -1), sx, sy);
+                    // Behind the object unless a side it touches faces us.
+                    out.back().behind = local.z > -0.05 && sx * local.x <= 0 && sy * local.y <= 0;
+                }
+        if (usable(r.column(2)))
+            add(HandleType::Height, at(0, 0, 1));
+
+        // Rotation knobs sit on rings around the object, on the camera's side.
+        const double radius = length(half) + 32 * px;
+        const Vec3 toEye = eyeDirection();
+        const double yaw = (camera_.yaw + 40) * kPi / 180, k = std::sqrt(0.5) * radius;
+        add(HandleType::Rotate,
+            n->position + Vec3{std::cos(yaw) * radius, std::sin(yaw) * radius, 0}, 0, 0, 2);
+        add(HandleType::Rotate, n->position + Vec3{0, toEye.y < 0 ? -k : k, k}, 0, 0, 0);
+        add(HandleType::Rotate, n->position + Vec3{toEye.x < 0 ? -k : k, 0, k}, 0, 0, 1);
+    }
+    if (usable({0, 0, 1}))
+        add(HandleType::Lift, {c.x, c.y, all.max.z + 26 * px});
+    // Ground arrows go on the sides facing the camera so nothing hides them.
+    if (usable({1, 0, 0}))
+        add(HandleType::MoveX,
+            {view.x < 0 ? all.min.x - 34 * px : all.max.x + 34 * px, c.y, all.min.z});
+    if (usable({0, 1, 0}))
+        add(HandleType::MoveY,
+            {c.x, view.y < 0 ? all.min.y - 34 * px : all.max.y + 34 * px, all.min.z});
+    return out;
+}
+
+// ---- editing --------------------------------------------------------------
+
+double Viewport::snapped(double v) const
+{
+    return doc_.snapStep > 0 ? std::round(v / doc_.snapStep) * doc_.snapStep : v;
+}
+
+void Viewport::applyEdit(const Document::Ids& ids, const std::function<void(Node&)>& change)
+{
+    const Status s = doc_.edit(ids, change);
+    if (!s)
+        showMessage(QString::fromStdString(s.message));
+}
+
+namespace {
+// Parameter along the line p + t*d closest to the ray.
+std::optional<double> lineParameter(const Vec3& p, const Vec3& d, const Vec3& origin,
+                                    const Vec3& dir)
+{
+    const Vec3 w = p - origin;
+    const double b = dot(d, dir), denom = dot(d, d) * dot(dir, dir) - b * b;
+    if (denom < 1e-6)
+        return std::nullopt;
+    return (b * dot(dir, w) - dot(dir, dir) * dot(d, w)) / denom;
+}
+
+std::optional<Vec3> planeHit(const Vec3& origin, const Vec3& dir, const Vec3& point,
+                             const Vec3& normal)
+{
+    const double denom = dot(dir, normal);
+    if (std::abs(denom) < 0.05)
+        return std::nullopt;
+    return origin + dir * (dot(point - origin, normal) / denom);
+}
+} // namespace
+
+void Viewport::applyMove(const QPointF& pos)
+{
+    const Ray ray = rayAt(pos);
+    // Slide on the horizontal plane; in side views use the screen plane instead.
+    const Vec3 normal = std::abs(eyeDirection().z) > 0.12 ? Vec3{0, 0, 1} : eyeDirection();
+    const auto hit = planeHit(ray.origin, ray.dir, grabPoint_, normal);
+    if (!hit)
+        return;
+    Vec3 delta = *hit - grabPoint_;
+    for (int i = 0; i < 3; ++i)
+        delta[i] = snapped(delta[i]);
+    applyEdit(selection_, [&](Node& n) {
+        if (const auto it = startPositions_.find(n.id); it != startPositions_.end())
+            n.position = it->second + delta;
+    });
+    const double unit = millimetersPer(doc_.units);
+    dragLabel_ = QString("Δ %1, %2 %3")
+                     .arg(delta.x / unit, 0, 'g', 5)
+                     .arg(delta.y / unit, 0, 'g', 5)
+                     .arg(unitSuffix(doc_.units));
+}
+
+void Viewport::applyHandle(const QPointF& pos, Qt::KeyboardModifiers modifiers)
+{
+    const Handle& h = activeHandle_;
+    const Ray ray = rayAt(pos);
+    const double unit = millimetersPer(doc_.units);
+
+    if (h.type == HandleType::Lift || h.type == HandleType::MoveX || h.type == HandleType::MoveY) {
+        const int axis = h.type == HandleType::MoveX ? 0 : h.type == HandleType::MoveY ? 1 : 2;
+        Vec3 d;
+        d[axis] = 1;
+        const auto t = lineParameter(grabPoint_, d, ray.origin, ray.dir);
+        if (!t)
+            return;
+        const double delta = snapped(*t - startParameter_);
+        applyEdit(selection_, [&](Node& n) {
+            if (const auto it = startPositions_.find(n.id); it != startPositions_.end())
+                n.position = it->second + d * delta;
+        });
+        dragLabel_ = QString("%1 %2 %3")
+                         .arg(QChar("XYZ"[axis]))
+                         .arg(delta / unit, 0, 'g', 5)
+                         .arg(unitSuffix(doc_.units));
+        return;
+    }
+    if (!startNode_)
+        return;
+    const Node& start = *startNode_;
+
+    if (h.type == HandleType::Rotate) {
+        const QPointF center = project(start.position);
+        auto angle = [&](const QPointF& p) {
+            return std::atan2(center.y() - p.y(), p.x() - center.x()) * 180 / kPi;
+        };
+        double degrees = std::remainder(angle(pos) - angle(pressPos_), 360.0);
+        Vec3 axis;
+        axis[h.axis] = 1;
+        if (dot(axis, eyeDirection()) < 0)
+            degrees = -degrees;
+        const double step = modifiers & Qt::ControlModifier || doc_.snapStep <= 0 ? 1.0 : 15.0;
+        degrees = std::round(degrees / step) * step;
+        const Mat3 rotation = axisRotation(h.axis, degrees) * rotationMatrix(start.rotation);
+        applyEdit({start.id}, [&](Node& n) {
+            n.rotation = degrees == 0 ? start.rotation : eulerFromMatrix(rotation);
+        });
+        dragLabel_ = QString("%1°").arg(degrees);
+        return;
+    }
+
+    const Mat3 r = rotationMatrix(start.rotation);
+    const Vec3 dim0 = dimensions(start);
+    Vec3 dim = dim0;
+    const bool uniform = lockProportions || (modifiers & Qt::ShiftModifier);
+    const int signs[3] = {h.sx, h.sy, h.type == HandleType::Height ? 1 : 0};
+    const double minimum = std::max(doc_.snapStep, 0.1);
+
+    if (h.type == HandleType::Height) {
+        const auto t = lineParameter(grabPoint_, r.column(2), ray.origin, ray.dir);
+        if (!t)
+            return;
+        dim.z = std::max(snapped(dim0.z + *t - startParameter_), minimum);
+    } else {
+        const auto hit = planeHit(ray.origin, ray.dir, grabPoint_, r.column(2));
+        if (!hit)
+            return;
+        const Vec3 moved = *hit - grabPoint_;
+        for (int i = 0; i < 2; ++i)
+            if (signs[i])
+                dim[i] = std::max(snapped(dim0[i] + signs[i] * dot(moved, r.column(i))), minimum);
+    }
+    if (uniform) {
+        double factor = 1;
+        for (int i = 0; i < 3; ++i)
+            if (signs[i] && std::abs(dim[i] / dim0[i] - 1) > std::abs(factor - 1))
+                factor = dim[i] / dim0[i];
+        dim = dim0 * factor;
+    }
+
+    // Keep the opposite side (and the bottom) where it was.
+    Vec3 shift;
+    for (int i = 0; i < 2; ++i)
+        shift[i] = signs[i] * (dim[i] - dim0[i]) / 2;
+    shift.z = (dim.z - dim0.z) / 2;
+    applyEdit({start.id}, [&](Node& n) {
+        n.size = start.size;
+        n.scale = start.scale;
+        for (int i = 0; i < 3; ++i)
+            if (std::abs(dim[i] - dim0[i]) > 1e-9)
+                setDimension(n, i, dim[i]);
+        n.position = start.position + r * shift;
+    });
+    dragLabel_ = QString("%1 × %2 × %3 %4")
+                     .arg(dim.x / unit, 0, 'g', 5)
+                     .arg(dim.y / unit, 0, 'g', 5)
+                     .arg(dim.z / unit, 0, 'g', 5)
+                     .arg(unitSuffix(doc_.units));
+}
+
+void Viewport::finishDrag(bool cancel)
+{
+    if (drag_ == Drag::Move || drag_ == Drag::Handle) {
+        if (cancel)
+            doc_.cancelInteraction();
+        else
+            doc_.endInteraction();
+    }
+    drag_ = Drag::None;
+    startNode_.reset();
+    startPositions_.clear();
+    dragLabel_.clear();
+    update();
+}
+
+void Viewport::mousePressEvent(QMouseEvent* e)
+{
+    if (drag_ != Drag::None)
+        return;
+    pressPos_ = lastPos_ = e->position();
+
+    if (e->button() == Qt::MiddleButton ||
+        (e->button() == Qt::RightButton && e->modifiers() & Qt::ShiftModifier)) {
+        drag_ = Drag::Pan;
+        return;
+    }
+    if (e->button() == Qt::RightButton) {
+        drag_ = Drag::Orbit;
+        return;
+    }
+    if (e->button() != Qt::LeftButton || clickNavCube(pressPos_))
+        return;
+
+    auto remember = [this] {
+        startPositions_.clear();
+        for (NodeId id : selection_)
+            if (const auto n = doc_.find(id); n && !n->locked)
+                startPositions_[id] = n->position;
+    };
+
+    const auto list = handles();
+    const auto nearest = std::min_element(list.begin(), list.end(), [&](auto& a, auto& b) {
+        return QLineF(a.screen, pressPos_).length() < QLineF(b.screen, pressPos_).length();
+    });
+    if (nearest != list.end() && QLineF(nearest->screen, pressPos_).length() <= kHandleRadius) {
+        const Handle h = *nearest;
+        activeHandle_ = h;
+        startNode_ = singleEditable();
+        remember();
+        const Ray ray = rayAt(pressPos_);
+        const Mat3 r = startNode_ ? rotationMatrix(startNode_->rotation) : Mat3{};
+        if (h.type == HandleType::Resize) {
+            const Vec3 half = dimensions(*startNode_) * 0.5;
+            const Vec3 corner = startNode_->position +
+                                r * Vec3{h.sx * half.x, h.sy * half.y, -half.z};
+            const auto hit = planeHit(ray.origin, ray.dir, corner, r.column(2));
+            if (!hit)
+                return;
+            grabPoint_ = *hit;
+        } else if (h.type != HandleType::Rotate) {
+            const int axis = h.type == HandleType::MoveX ? 0 : h.type == HandleType::MoveY ? 1 : 2;
+            Vec3 d;
+            d[axis] = 1;
+            if (h.type == HandleType::Height) {
+                d = r.column(2);
+                grabPoint_ = startNode_->position + d * (dimensions(*startNode_).z / 2);
+            } else {
+                grabPoint_ = doc_.find(*selection_.begin())->position;
+            }
+            const auto t = lineParameter(grabPoint_, d, ray.origin, ray.dir);
+            if (!t)
+                return;
+            startParameter_ = *t;
+        }
+        drag_ = Drag::Handle;
+        doc_.beginInteraction();
+        return;
+    }
+
+    const bool additive = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
+    Vec3 hit;
+    if (const NodeId id = pick(pressPos_, &hit)) {
+        Document::Ids next = selection_;
+        if (additive) {
+            if (!next.erase(id))
+                next.insert(id);
+        } else if (!next.count(id)) {
+            next = {id};
+        }
+        setSelection(next);
+        if (selection_.count(id)) {
+            grabPoint_ = hit;
+            remember();
+            drag_ = Drag::Pending; // becomes a move once the mouse travels
+        }
+        return;
+    }
+    if (!additive)
+        setSelection({});
+    drag_ = leftDragOrbits ? Drag::Orbit : Drag::Box;
+}
+
+void Viewport::mouseMoveEvent(QMouseEvent* e)
+{
+    const QPointF pos = e->position(), step = pos - lastPos_;
+    lastPos_ = pos;
+    // Undo during a drag ends the interaction; stop dragging with it.
+    if ((drag_ == Drag::Move || drag_ == Drag::Handle) && !doc_.inInteraction())
+        finishDrag(false);
+    switch (drag_) {
+    case Drag::None: {
+        bool overHandle = false;
+        for (const Handle& h : handles())
+            overHandle |= QLineF(h.screen, pos).length() <= kHandleRadius;
+        setCursor(overHandle ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        return;
+    }
+    case Drag::Pending:
+        if ((pos - pressPos_).manhattanLength() < 4 || startPositions_.empty())
+            return;
+        drag_ = Drag::Move;
+        doc_.beginInteraction();
+        applyMove(pos);
+        break;
+    case Drag::Move: applyMove(pos); break;
+    case Drag::Handle: applyHandle(pos, e->modifiers()); break;
+    case Drag::Orbit: {
+        CameraState c = camera_;
+        c.yaw = std::remainder(c.yaw - step.x() * 0.4, 360.0);
+        c.pitch += step.y() * 0.4;
+        setCamera(c);
+        return;
+    }
+    case Drag::Pan: {
+        const Vec3 up = upVector(), right = cross(eyeDirection() * -1.0, up);
+        const double px = worldPerPixel(camera_.target);
+        CameraState c = camera_;
+        c.target = c.target - right * (step.x() * px) + up * (step.y() * px);
+        setCamera(c);
+        return;
+    }
+    case Drag::Box: break;
+    }
+    update();
+}
+
+void Viewport::mouseReleaseEvent(QMouseEvent* e)
+{
+    if (drag_ == Drag::Box) {
+        const QRectF box = QRectF(pressPos_, e->position()).normalized();
+        if (box.width() > 3 || box.height() > 3) {
+            Document::Ids next = selection_;
+            for (const auto& n : doc_.nodes())
+                if (n->visible && box.contains(project(n->position)))
+                    next.insert(n->id);
+            setSelection(next);
+        }
+    }
+    finishDrag(false);
+}
+
+void Viewport::wheelEvent(QWheelEvent* e)
+{
+    CameraState c = camera_;
+    const double factor = std::pow(0.999, e->angleDelta().y());
+    // Zoom towards the point under the cursor.
+    const Ray ray = rayAt(e->position());
+    if (const auto hit = planeHit(ray.origin, ray.dir, c.target, eyeDirection()))
+        c.target = *hit + (c.target - *hit) * factor;
+    c.distance *= factor;
+    setCamera(c);
+}
+
+void Viewport::keyPressEvent(QKeyEvent* e)
+{
+    if (e->key() == Qt::Key_Escape) {
+        if (drag_ != Drag::None)
+            finishDrag(true);
+        else
+            setSelection({});
+        return;
+    }
+    Vec3 delta;
+    const double yaw = std::round((camera_.yaw + 90) / 90) * 90 * kPi / 180;
+    const Vec3 right{std::round(std::cos(yaw)), std::round(std::sin(yaw)), 0};
+    const Vec3 forward{-right.y, right.x, 0};
+    const bool vertical = e->modifiers() & Qt::ControlModifier;
+    switch (e->key()) {
+    case Qt::Key_Left: delta = right * -1.0; break;
+    case Qt::Key_Right: delta = right; break;
+    case Qt::Key_Up: delta = vertical ? Vec3{0, 0, 1} : forward; break;
+    case Qt::Key_Down: delta = vertical ? Vec3{0, 0, -1} : forward * -1.0; break;
+    default: QOpenGLWidget::keyPressEvent(e); return;
+    }
+    if (selection_.empty() || drag_ != Drag::None)
+        return;
+    const double step = (doc_.snapStep > 0 ? doc_.snapStep : 1) *
+                        (e->modifiers() & Qt::ShiftModifier ? 10 : 1);
+    applyEdit(selection_, [&](Node& n) { n.position = n.position + delta * step; });
+}
+
+// ---- drag and drop --------------------------------------------------------
+
+Node Viewport::ghostAt(const QString& libraryId, const QPointF& screen) const
+{
+    Node n = makeShape(libraryId.toStdString());
+    const Ray ray = rayAt(screen);
+    Vec3 point;
+    double surface = 0;
+    if (pick(screen, &point))
+        surface = point.z; // rest on top of whatever is under the cursor
+    else if (const auto hit = planeHit(ray.origin, ray.dir, {}, {0, 0, 1}))
+        point = *hit;
+    else
+        point = camera_.target;
+    n.position = {snapped(point.x), snapped(point.y), surface + n.size.z / 2};
+    return n;
+}
+
+void Viewport::addShape(const QString& libraryId)
+{
+    Node n = makeShape(libraryId.toStdString());
+    Vec3 at{snapped(camera_.target.x), snapped(camera_.target.y), n.size.z / 2};
+    // Step aside so repeated clicks do not stack objects on each other.
+    auto occupied = [&] {
+        return std::any_of(doc_.nodes().begin(), doc_.nodes().end(), [&](const NodePtr& o) {
+            return std::abs(o->position.x - at.x) < 1 && std::abs(o->position.y - at.y) < 1;
+        });
+    };
+    while (occupied())
+        at.x += n.size.x + 5;
+    n.position = at;
+    setSelection({doc_.add(n)});
+}
+
+void Viewport::dragEnterEvent(QDragEnterEvent* e)
+{
+    if (e->mimeData()->hasFormat(kShapeMimeType))
+        e->acceptProposedAction();
+}
+
+void Viewport::dragMoveEvent(QDragMoveEvent* e)
+{
+    if (!e->mimeData()->hasFormat(kShapeMimeType))
+        return;
+    ghost_ = ghostAt(QString::fromUtf8(e->mimeData()->data(kShapeMimeType)), e->position());
+    e->acceptProposedAction();
+    update();
+}
+
+void Viewport::dragLeaveEvent(QDragLeaveEvent*)
+{
+    ghost_.reset();
+    update();
+}
+
+void Viewport::dropEvent(QDropEvent* e)
+{
+    if (!e->mimeData()->hasFormat(kShapeMimeType))
+        return;
+    const Node n = ghostAt(QString::fromUtf8(e->mimeData()->data(kShapeMimeType)), e->position());
+    ghost_.reset();
+    setSelection({doc_.add(n)});
+    setFocus();
+    e->acceptProposedAction();
+}
+
+// ---- rendering ------------------------------------------------------------
+
+void Viewport::initializeGL()
+{
+    gpu_.reset();
+    const auto version = context()->format().version();
+    if (version < qMakePair(3, 3) || !initializeOpenGLFunctions()) {
+        glError_ = "TinkerFab needs OpenGL 3.3 for the 3D view. Update your graphics driver, "
+                   "or set LIBGL_ALWAYS_SOFTWARE=1 (Linux) or QT_OPENGL=software (Windows).";
+        spdlog::error("OpenGL {}.{} is too old", version.first, version.second);
+        return;
+    }
+    auto gpu = std::make_unique<Gpu>();
+    if (!gpu->program.addShaderFromSourceCode(QOpenGLShader::Vertex, kVertexShader) ||
+        !gpu->program.addShaderFromSourceCode(QOpenGLShader::Fragment, kFragmentShader) ||
+        !gpu->program.link()) {
+        glError_ = "The graphics driver could not compile the 3D view's shaders.";
+        spdlog::error("shader error: {}", gpu->program.log().toStdString());
+        return;
+    }
+
+    // Ground grid: 200 mm square, 10 mm cells, heavier lines every 50 mm.
+    std::vector<float> minor, major;
+    for (int i = -100; i <= 100; i += 10) {
+        auto& v = i % 50 == 0 ? major : minor;
+        const float f = float(i);
+        v.insert(v.end(), {f, -100, 0, f, 100, 0, -100, f, 0, 100, f, 0});
+    }
+    gpu->minorCount = int(minor.size() / 3);
+    gpu->majorCount = int(major.size() / 3);
+    std::vector<float> lines = minor;
+    lines.insert(lines.end(), major.begin(), major.end());
+    lines.insert(lines.end(), {-100, -100, 0.05f, -70, -100, 0.05f, -100, -100, 0.05f, -100, -70,
+                               0.05f, -100, -100, 0.05f, -100, -100, 30});
+    gpu->gridVao.create();
+    gpu->gridVao.bind();
+    gpu->gridBuffer.create();
+    gpu->gridBuffer.bind();
+    gpu->gridBuffer.allocate(lines.data(), int(lines.size() * sizeof(float)));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    gpu->gridVao.release();
+    gpu_ = std::move(gpu);
+    glError_.clear();
+}
+
+void Viewport::drawScene()
+{
+    Gpu& g = *gpu_;
+    glViewport(0, 0, int(width() * devicePixelRatioF()), int(height() * devicePixelRatioF()));
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glStencilMask(0xff);
+    glClearColor(0.945f, 0.957f, 0.973f, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    const QMatrix4x4 vp = viewProjection();
+    g.program.bind();
+    g.program.setUniformValue("viewDir", qv(eyeDirection()));
+    g.program.setUniformValue("offset", QVector2D(0, 0));
+
+    auto uniforms = [&](const QMatrix4x4& model, const QColor& color, int mode) {
+        g.program.setUniformValue("model", model);
+        g.program.setUniformValue("mvp", vp * model);
+        g.program.setUniformValue("normalMatrix", model.normalMatrix());
+        g.program.setUniformValue("color", color);
+        g.program.setUniformValue("mode", mode);
+    };
+
+    g.gridVao.bind();
+    uniforms({}, QColor(207, 218, 232), 0);
+    glDrawArrays(GL_LINES, 0, g.minorCount);
+    uniforms({}, QColor(160, 178, 204), 0);
+    glDrawArrays(GL_LINES, g.minorCount, g.majorCount);
+    const QColor axisColors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+    for (int axis = 0; axis < 3; ++axis) {
+        uniforms({}, axisColors[axis], 0);
+        glDrawArrays(GL_LINES, g.minorCount + g.majorCount + 2 * axis, 2);
+    }
+    g.gridVao.release();
+
+    std::set<std::uint64_t> used;
+    auto buffers = [&](const Node& n) -> Gpu::Buffers& {
+        const Mesh& mesh = localMesh(n);
+        used.insert(mesh.serial);
+        auto& slot = g.meshes[mesh.serial];
+        if (slot)
+            return *slot;
+        slot = std::make_unique<Gpu::Buffers>();
+        std::vector<float> interleaved;
+        interleaved.reserve(mesh.positions.size() * 2);
+        for (size_t i = 0; i < mesh.positions.size(); i += 3) {
+            interleaved.insert(interleaved.end(), &mesh.positions[i], &mesh.positions[i] + 3);
+            interleaved.insert(interleaved.end(), &mesh.normals[i], &mesh.normals[i] + 3);
+        }
+        auto upload = [&](QOpenGLVertexArrayObject& vao, QOpenGLBuffer& vbo,
+                          const std::vector<float>& data, int stride) {
+            vao.create();
+            vao.bind();
+            vbo.create();
+            vbo.bind();
+            vbo.allocate(data.data(), int(data.size() * sizeof(float)));
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride * int(sizeof(float)), nullptr);
+            if (stride == 6) {
+                glEnableVertexAttribArray(1);
+                glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride * int(sizeof(float)),
+                                      reinterpret_cast<void*>(3 * sizeof(float)));
+            }
+            vao.release();
+        };
+        upload(slot->faces, slot->faceBuffer, interleaved, 6);
+        upload(slot->edges, slot->edgeBuffer, mesh.edges, 3);
+        slot->faceCount = int(mesh.positions.size() / 3);
+        slot->edgeCount = int(mesh.edges.size() / 3);
+        return *slot;
+    };
+
+    auto modelOf = [](const Node& n) {
+        const Affine a = n.transform();
+        const auto& m = a.linear.m;
+        return QMatrix4x4(float(m[0][0]), float(m[0][1]), float(m[0][2]), float(a.translation.x),
+                          float(m[1][0]), float(m[1][1]), float(m[1][2]), float(a.translation.y),
+                          float(m[2][0]), float(m[2][1]), float(m[2][2]), float(a.translation.z),
+                          0, 0, 0, 1);
+    };
+
+    auto draw = [&](const Node& n, float alpha) {
+        Gpu::Buffers& b = buffers(n);
+        const QColor color = n.hole ? QColor(150, 160, 175, int(120 * alpha))
+                                    : QColor::fromRgbF(n.color.r, n.color.g, n.color.b,
+                                                       float(1 - n.transparency) * alpha);
+        uniforms(modelOf(n), color, n.hole ? 2 : 1);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1, 1);
+        b.faces.bind();
+        glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+        b.faces.release();
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        uniforms(modelOf(n), QColor(30, 36, 48, n.hole ? 130 : 70), 0);
+        b.edges.bind();
+        glDrawArrays(GL_LINES, 0, b.edgeCount);
+        b.edges.release();
+    };
+
+    auto isOpaque = [](const Node& n) { return !n.hole && n.transparency <= 0; };
+    for (const auto& n : doc_.nodes())
+        if (n->visible && isOpaque(*n))
+            draw(*n, 1);
+    glDepthMask(GL_FALSE);
+    for (const auto& n : doc_.nodes())
+        if (n->visible && !isOpaque(*n))
+            draw(*n, 1);
+    if (ghost_)
+        draw(*ghost_, 0.55f);
+
+    // Selection outline: stamp the silhouette into the stencil buffer, then
+    // draw nudged copies only outside it.
+    glDisable(GL_DEPTH_TEST);
+    for (NodeId id : selection_) {
+        const auto n = doc_.find(id);
+        if (!n || !n->visible)
+            continue;
+        Gpu::Buffers& b = buffers(*n);
+        b.faces.bind();
+        glClear(GL_STENCIL_BUFFER_BIT);
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_ALWAYS, 1, 0xff);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        uniforms(modelOf(*n), kAccent, 0);
+        glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glStencilFunc(GL_NOTEQUAL, 1, 0xff);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * kPi / 4;
+            g.program.setUniformValue("offset", QVector2D(float(std::cos(a) * 4.4 / width()),
+                                                          float(std::sin(a) * 4.4 / height())));
+            glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+        }
+        g.program.setUniformValue("offset", QVector2D(0, 0));
+        glDisable(GL_STENCIL_TEST);
+        b.faces.release();
+    }
+
+    glDepthMask(GL_TRUE);
+    g.program.release();
+    for (auto it = g.meshes.begin(); it != g.meshes.end();)
+        it = used.count(it->first) ? std::next(it) : g.meshes.erase(it);
+}
+
+void Viewport::paintGL()
+{
+    QPainter p(this);
+    if (gpu_) {
+        p.beginNativePainting();
+        drawScene();
+        p.endNativePainting();
+    } else {
+        p.fillRect(rect(), QColor(241, 244, 248));
+        p.drawText(rect().adjusted(40, 40, -40, -40), Qt::AlignCenter | Qt::TextWordWrap, glError_);
+    }
+    p.setRenderHint(QPainter::Antialiasing);
+    drawOverlay(p);
+}
+
+namespace {
+void drawLabel(QPainter& p, const QPointF& at, const QString& text)
+{
+    QRectF r = p.fontMetrics().boundingRect(text);
+    r.adjust(-7, -4, 7, 4);
+    r.moveCenter(at);
+    p.setPen(QPen(QColor(190, 200, 215), 1));
+    p.setBrush(QColor(255, 255, 255, 235));
+    p.drawRoundedRect(r, 5, 5);
+    p.setPen(QColor(30, 36, 48));
+    p.drawText(r, Qt::AlignCenter, text);
+}
+} // namespace
+
+void Viewport::drawOverlay(QPainter& p)
+{
+    const auto list = handles();
+    const auto single = singleEditable();
+
+    // Size labels next to the selected object's bottom edges and top.
+    if (single && drag_ != Drag::Orbit && drag_ != Drag::Pan) {
+        const Vec3 dim = dimensions(*single), half = dim * 0.5;
+        const Mat3 r = rotationMatrix(single->rotation);
+        const Vec3 toEye = r.inverse() * eyeDirection();
+        const double sx = toEye.x < 0 ? -1 : 1, sy = toEye.y < 0 ? -1 : 1;
+        const double unit = millimetersPer(doc_.units);
+        const QPointF middle = project(single->position);
+        auto label = [&](const Vec3& local, double value) {
+            const QPointF at = project(single->position + r * local);
+            QPointF out = at - middle;
+            const double len = std::hypot(out.x(), out.y());
+            out = len > 1 ? out / len : QPointF(0, 1);
+            drawLabel(p, at + QPointF(out.x() * 40, out.y() * 26),
+                      QString("%1 %2").arg(std::round(value / unit * 1000) / 1000)
+                          .arg(unitSuffix(doc_.units)));
+        };
+        label({half.x * 0.5, sy * half.y, -half.z}, dim.x);
+        label({sx * half.x, half.y * 0.5, -half.z}, dim.y);
+        label({-sx * half.x, sy * half.y, 0}, dim.z);
+    }
+
+    if (drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate && startNode_) {
+        const double radius = length(dimensions(*startNode_) * 0.5) +
+                              32 * worldPerPixel(startNode_->position);
+        QPolygonF ring;
+        for (int i = 0; i <= 72; ++i) {
+            const double a = i * kPi / 36;
+            Vec3 offset;
+            offset[(activeHandle_.axis + 1) % 3] = std::cos(a) * radius;
+            offset[(activeHandle_.axis + 2) % 3] = std::sin(a) * radius;
+            ring << project(startNode_->position + offset);
+        }
+        p.setPen(QPen(kAccent, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(ring);
+    }
+
+    for (const Handle& h : list) {
+        p.setOpacity(1.0);
+        p.setPen(QPen(QColor(30, 36, 48), 1.4));
+        p.setBrush(Qt::white);
+        switch (h.type) {
+        case HandleType::Resize:
+            p.setOpacity(h.behind ? 0.35 : 1.0);
+            p.drawRect(QRectF(h.screen - QPointF(4.5, 4.5), QSizeF(9, 9)));
+            break;
+        case HandleType::Height:
+            p.setBrush(QColor(30, 36, 48));
+            p.drawRect(QRectF(h.screen - QPointF(4.5, 4.5), QSizeF(9, 9)));
+            break;
+        case HandleType::Lift:
+        case HandleType::MoveX:
+        case HandleType::MoveY: {
+            const int axis = h.type == HandleType::MoveX ? 0 : h.type == HandleType::MoveY ? 1 : 2;
+            const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+            Vec3 d;
+            d[axis] = 1;
+            QPointF dir = project(camera_.target + d * 10) - project(camera_.target);
+            const double len = std::hypot(dir.x(), dir.y());
+            dir = len > 0.5 ? dir / len : QPointF(0, -1);
+            if (h.type != HandleType::Lift && eyeDirection()[axis] < 0)
+                dir = -dir; // point away from the object
+            const QPointF side(-dir.y(), dir.x());
+            p.setBrush(colors[axis]);
+            p.setPen(QPen(Qt::white, 1));
+            p.drawPolygon(QPolygonF{h.screen + dir * 10, h.screen - dir * 5 + side * 7,
+                                    h.screen - dir * 5 - side * 7});
+            break;
+        }
+        case HandleType::Rotate: {
+            const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+            p.setPen(QPen(colors[h.axis], 1.6));
+            p.setBrush(QColor(255, 255, 255, 230));
+            p.drawEllipse(h.screen, 8, 8);
+            p.setBrush(Qt::NoBrush);
+            p.drawArc(QRectF(h.screen - QPointF(4, 4), QSizeF(8, 8)), 90 * 16, 270 * 16);
+            p.setBrush(colors[h.axis]);
+            p.drawPolygon(QPolygonF{h.screen + QPointF(2, -4), h.screen + QPointF(-2, -6.5),
+                                    h.screen + QPointF(-2, -1.5)});
+            break;
+        }
+        }
+    }
+
+    p.setOpacity(1.0);
+    if (drag_ == Drag::Box) {
+        p.setPen(QPen(kAccent, 1, Qt::DashLine));
+        p.setBrush(QColor(32, 132, 255, 30));
+        p.drawRect(QRectF(pressPos_, lastPos_).normalized());
+    }
+    if (!dragLabel_.isEmpty())
+        drawLabel(p, lastPos_ + QPointF(0, -28), dragLabel_);
+    if (doc_.nodes().empty() && !ghost_) {
+        p.setPen(QColor(100, 112, 130));
+        p.drawText(rect().adjusted(0, 0, 0, -30), Qt::AlignBottom | Qt::AlignHCenter,
+                   "Drag a shape from the left, or double-click it, to start building.");
+    }
+    if (!toast_.isEmpty())
+        drawLabel(p, QPointF(width() / 2.0, 26), toast_);
+    drawNavCube(p);
+    drawAxes(p);
+}
+
+void Viewport::drawAxes(QPainter& p)
+{
+    const Vec3 toEye = eyeDirection(), up = upVector(), right = cross(toEye * -1.0, up);
+    const QPointF origin(36, height() - 36);
+    const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+    for (int axis = 0; axis < 3; ++axis) {
+        Vec3 d;
+        d[axis] = 1;
+        const QPointF tip = origin + QPointF(dot(d, right), -dot(d, up)) * 22;
+        p.setPen(QPen(colors[axis], 2));
+        p.drawLine(origin, tip);
+        p.drawText(tip + (tip - origin) * 0.3 + QPointF(-3, 4), QString(QChar("XYZ"[axis])));
+    }
+}
+
+// ---- navigation cube ------------------------------------------------------
+
+namespace {
+struct CubeFace {
+    const char* name;
+    Vec3 normal, u, v;
+    StandardView view;
+};
+const CubeFace kFaces[] = {
+    {"TOP", {0, 0, 1}, {1, 0, 0}, {0, 1, 0}, StandardView::Top},
+    {"BOTTOM", {0, 0, -1}, {1, 0, 0}, {0, -1, 0}, StandardView::Bottom},
+    {"FRONT", {0, -1, 0}, {1, 0, 0}, {0, 0, 1}, StandardView::Front},
+    {"BACK", {0, 1, 0}, {-1, 0, 0}, {0, 0, 1}, StandardView::Back},
+    {"RIGHT", {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, StandardView::Right},
+    {"LEFT", {-1, 0, 0}, {0, -1, 0}, {0, 0, 1}, StandardView::Left},
+};
+} // namespace
+
+void Viewport::drawNavCube(QPainter& p)
+{
+    const Vec3 toEye = eyeDirection(), up = upVector(), right = cross(toEye * -1.0, up);
+    const QPointF center(width() - 52, 52);
+    auto screen = [&](const Vec3& v) {
+        return center + QPointF(dot(v, right), -dot(v, up)) * 24;
+    };
+    QFont font = p.font();
+    font.setPointSizeF(7);
+    font.setBold(true);
+    p.save();
+    p.setFont(font);
+    for (const CubeFace& f : kFaces) {
+        const double facing = dot(f.normal, toEye);
+        if (facing <= 0.02)
+            continue;
+        const QPolygonF quad{screen(f.normal - f.u - f.v), screen(f.normal + f.u - f.v),
+                             screen(f.normal + f.u + f.v), screen(f.normal - f.u + f.v)};
+        p.setPen(QPen(QColor(120, 135, 158), 1));
+        p.setBrush(QColor::fromHsv(215, 14, int(215 + 40 * facing)));
+        p.drawPolygon(quad);
+        if (facing > 0.45) {
+            p.setPen(QColor(55, 65, 85));
+            p.drawText(QRectF(screen(f.normal) - QPointF(30, 8), QSizeF(60, 16)), Qt::AlignCenter,
+                       f.name);
+        }
+    }
+    p.restore();
+}
+
+bool Viewport::clickNavCube(const QPointF& pos)
+{
+    const Vec3 toEye = eyeDirection(), up = upVector(), right = cross(toEye * -1.0, up);
+    const QPointF center(width() - 52, 52);
+    auto screen = [&](const Vec3& v) {
+        return center + QPointF(dot(v, right), -dot(v, up)) * 24;
+    };
+    for (const CubeFace& f : kFaces) {
+        if (dot(f.normal, toEye) <= 0.02)
+            continue;
+        const QPolygonF quad{screen(f.normal - f.u - f.v), screen(f.normal + f.u - f.v),
+                             screen(f.normal + f.u + f.v), screen(f.normal - f.u + f.v)};
+        if (quad.containsPoint(pos, Qt::OddEvenFill)) {
+            setView(f.view);
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace tf

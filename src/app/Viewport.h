@@ -1,0 +1,128 @@
+#pragma once
+#include "core/ProjectIO.h"
+
+#include <QMatrix4x4>
+#include <QOpenGLBuffer>
+#include <QOpenGLFunctions_3_3_Core>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QOpenGLWidget>
+#include <QTimer>
+
+#include <map>
+#include <memory>
+
+class QPainter;
+
+namespace tf {
+
+constexpr const char* kShapeMimeType = "application/x-tinkerfab-shape";
+
+enum class HandleType { Resize, Height, Lift, MoveX, MoveY, Rotate };
+
+struct Handle {
+    HandleType type;
+    int sx = 0, sy = 0; // Resize: which side along local X / Y
+    int axis = 2;       // Rotate: world axis
+    QPointF screen;
+    bool behind = false;
+};
+
+enum class StandardView { Home, Top, Bottom, Front, Back, Left, Right };
+
+class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
+    Q_OBJECT
+public:
+    explicit Viewport(Document& doc, QWidget* parent = nullptr);
+    ~Viewport() override;
+
+    const Document::Ids& selection() const { return selection_; }
+    void setSelection(const Document::Ids& ids);
+    // Drop ids that no longer exist (after undo, load, delete).
+    void pruneSelection();
+
+    CameraState camera() const { return camera_; }
+    void setCamera(const CameraState& c);
+    void setView(StandardView view);
+    void setOrthographic(bool on);
+    void frame(bool selectionOnly);
+
+    bool lockProportions = false;
+    bool leftDragOrbits = false;
+
+    // Add a library shape at the centre of the view.
+    void addShape(const QString& libraryId);
+    void showMessage(const QString& text);
+
+    QPointF project(const Vec3& world) const;
+    std::vector<Handle> handles() const;
+    NodeId pick(const QPointF& screen, Vec3* hit = nullptr) const;
+
+signals:
+    void selectionChanged();
+    void cameraChanged();
+    void message(const QString& text);
+
+protected:
+    void initializeGL() override;
+    void paintGL() override;
+    void mousePressEvent(QMouseEvent* e) override;
+    void mouseMoveEvent(QMouseEvent* e) override;
+    void mouseReleaseEvent(QMouseEvent* e) override;
+    void wheelEvent(QWheelEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
+
+private:
+    struct Gpu;
+    struct Ray {
+        Vec3 origin, dir;
+    };
+    enum class Drag { None, Pending, Move, Handle, Orbit, Pan, Box };
+
+    Vec3 eyeDirection() const; // from target towards the camera
+    Vec3 eye() const;
+    Vec3 upVector() const;
+    QMatrix4x4 viewProjection() const;
+    Ray rayAt(const QPointF& screen) const;
+    double worldPerPixel(const Vec3& at) const;
+    NodePtr singleEditable() const;
+    Node ghostAt(const QString& libraryId, const QPointF& screen) const;
+
+    void applyMove(const QPointF& pos);
+    void applyHandle(const QPointF& pos, Qt::KeyboardModifiers modifiers);
+    void applyEdit(const Document::Ids& ids, const std::function<void(Node&)>& change);
+    double snapped(double v) const;
+    void finishDrag(bool cancel);
+
+    void drawScene();
+    void drawOverlay(QPainter& p);
+    void drawNavCube(QPainter& p);
+    void drawAxes(QPainter& p);
+    bool clickNavCube(const QPointF& pos);
+
+    Document& doc_;
+    Document::Ids selection_;
+    CameraState camera_;
+
+    Drag drag_ = Drag::None;
+    QPointF pressPos_, lastPos_;
+    Handle activeHandle_{HandleType::Lift, 0, 0, 2, {}, false};
+    NodePtr startNode_;                       // single selection at drag start
+    std::map<NodeId, Vec3> startPositions_;
+    Vec3 grabPoint_;
+    double startParameter_ = 0;
+    QString dragLabel_;
+    std::optional<Node> ghost_;
+
+    QString toast_;
+    QTimer toastTimer_;
+
+    std::unique_ptr<Gpu> gpu_;
+    QString glError_;
+};
+
+} // namespace tf

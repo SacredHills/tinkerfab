@@ -1,0 +1,70 @@
+# Development roadmap
+
+Legend: `[x]` implemented and tested, `[~]` partial, `[ ]` not started.
+A phase is complete only when every item is `[x]` and its criterion holds on
+Windows, Linux and macOS.
+
+## Phase 1: Application foundation
+Criterion: a working app that creates, displays and manipulates basic 3D objects.
+
+- [x] CMake project, Qt application, main window
+- [x] OpenGL viewport: orbit, pan, zoom, perspective/orthographic, standard views
+- [x] Grid, axis indicator, navigation cube, selection outline
+- [x] Shape library (12 basic shapes, search), object selection
+- [~] Cross-platform build: configuration and CI exist; check the CI badge/runs for
+      the current state of Windows and macOS. Nobody has used the app by hand there.
+
+## Phase 2: Tinkercad-style modeling
+Criterion: smooth, reliable basic modeling. Do not start Phase 4+ until a person
+has tried this and agrees.
+
+- [x] Drag and drop, with preview and stacking on other objects
+- [x] Resize, height, lift, ground-move and rotation handles; Shift / lock proportions
+- [x] Exact size, position, rotation; units; colour; transparency; corner radius
+- [x] Solid/hole; union, subtract, intersect with validation and clear errors
+- [x] Group/ungroup, align, distribute, mirror, duplicate, copy/paste
+- [x] Lock, hide, rename; grid snapping; undo/redo
+- [~] Dimension labels (no distance/angle/radius measuring tool)
+- [~] Mouse customisation (one option: left-drag rotates)
+- [ ] Split by plane or object
+- [ ] Vertex/edge/face/centre/midpoint snapping and snap indicators
+- [ ] Reusable components and saved user shapes
+- [ ] Human usability pass on real hardware
+
+## Phase 3: Project management
+- [x] Versioned `.cadproj`, Save/Save As, backup copy
+- [x] Autosave every 30 s and crash recovery
+- [x] Object browser (visibility, lock, rename, move up/down)
+- [~] Project settings: units, snap step, camera
+- [~] Version migration: newer files are refused; no old versions exist to migrate
+- [~] Import/export foundation: STL and STEP export only; **no import**
+
+## Phase 4: 3D printing
+- [~] STL export (binary/ASCII; fixed mesh quality), STEP export
+- [ ] STL, 3MF, OBJ, STEP, IGES, SVG, DXF import
+- [ ] 3MF, OBJ, IGES export; export resolution settings
+- [ ] Mesh inspection and repair
+- [ ] Wall thickness, overhangs, volume/area/weight display, orientation tools
+
+## Phase 5: Advanced modeling
+- [ ] Sketcher and constraints (needs a constraint solver; evaluate licences)
+- [ ] Extrude, revolve, sweep, loft, fillet, chamfer, shell, draft, patterns
+- [ ] Workplanes
+- [ ] Mechanical, architectural and text shapes
+
+## Phase 6: Parametric history
+- [ ] Feature history, editing, suppression, dependency-aware recompute
+      (today a group keeps its children, so ungrouping recovers the inputs)
+
+## Phase 7: Polish and release
+- [ ] Beginner/advanced modes, tutorial, dark theme, UI scaling
+- [ ] Background geometry work with progress and cancel
+- [ ] Installers: Windows, AppImage/deb/rpm, DMG
+- [ ] User documentation
+
+## Next tasks, in order
+1. Try the app by hand and fix whatever feels wrong in the handles and camera.
+2. STL and STEP import (adds an "imported" node kind that stores its B-Rep/mesh in
+   the project file).
+3. Move group booleans off the UI thread.
+4. Split, then geometry snapping and a measure tool.

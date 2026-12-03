@@ -1,0 +1,12 @@
+# Dependencies for Windows and macOS builds (conda-forge).
+name: tinkerfab
+channels:
+  - conda-forge
+dependencies:
+  - cmake
+  - ninja
+  - qt6-main >=6.4
+  - occt >=7.6,<8
+  - gtest
+  - spdlog
+  - nlohmann_json
