@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -24,6 +25,20 @@ namespace {
 QJsonObject entry()
 {
     return {{"command", QDir::toNativeSeparators(helperPath())}};
+}
+
+// Claude Desktop saves its settings file while it runs, which can drop an entry
+// added meanwhile. (Windows only; may also see other programs called claude.)
+bool claudeSeemsToBeRunning()
+{
+#ifdef Q_OS_WIN
+    QProcess list;
+    list.start("tasklist", {"/NH", "/FI", "IMAGENAME eq claude.exe"});
+    return list.waitForFinished(5000) &&
+           list.readAllStandardOutput().toLower().contains("claude.exe");
+#else
+    return false;
+#endif
 }
 } // namespace
 
@@ -118,8 +133,8 @@ void showAiSetup(QWidget* parent)
         return l;
     };
     note("<b>Claude Desktop</b><br>"
-         "1. Press the button below.<br>"
-         "2. Quit Claude Desktop completely and open it again.<br>"
+         "1. Quit Claude Desktop completely (right-click its icon by the clock, then Quit).<br>"
+         "2. Press the button below, then open Claude Desktop again.<br>"
          "3. Keep TinkerFab open with <b>AI &gt; Allow AI to connect</b> ticked, then ask "
          "for something, such as “build me a snowman in TinkerFab”.");
     auto* add = new QPushButton("Add TinkerFab to Claude Desktop");
@@ -154,6 +169,9 @@ void showAiSetup(QWidget* parent)
             lines << (s ? "Added to " + QDir::toNativeSeparators(file)
                         : QString::fromStdString(s.message));
         }
+        if (claudeSeemsToBeRunning())
+            lines << "\nClaude seems to be running, and may erase this when it saves its "
+                     "settings. Quit it completely, press this button again, then open it.";
         result->setText(lines.join("\n"));
     });
     dialog.resize(520, 0);

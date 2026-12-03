@@ -36,9 +36,11 @@ TinkerFab includes an [MCP](https://modelcontextprotocol.io/) server, so an AI a
 that supports MCP, such as Claude Desktop, can add, change and sculpt objects in
 the window you are looking at.
 
-1. In TinkerFab choose **AI > Connect an AI app…** and press **Add TinkerFab to
-   Claude Desktop** (or copy the setup text into another app's MCP settings).
-2. Quit the AI app completely and open it again.
+1. Quit the AI app completely (Claude Desktop: its icon by the clock, then Quit).
+   While running it can overwrite the settings change.
+2. In TinkerFab choose **AI > Connect an AI app…** and press **Add TinkerFab to
+   Claude Desktop** (or copy the setup text into another app's MCP settings), then
+   open the AI app again.
 3. Tick **AI > Allow AI to connect**. It is off until you do, and is remembered.
 
 Then ask, for example, "build me a snowman in TinkerFab". Each AI change is one
