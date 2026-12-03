@@ -608,7 +608,11 @@ TEST(Import, ImportedShapesSurviveSaveAndLoad)
     ASSERT_EQ(loaded.nodes().size(), 2u);
     for (size_t i = 0; i < 2; ++i) {
         EXPECT_VEC_NEAR(loaded.nodes()[i]->size, doc.nodes()[i]->size, 1e-4);
-        EXPECT_NEAR(nodeVolume(*loaded.nodes()[i]), nodeVolume(*doc.nodes()[i]), 1e-3);
+        std::fprintf(stderr, "DBG compare %zu\n", i);
+        const double after = nodeVolume(*loaded.nodes()[i]);
+        std::fprintf(stderr, "DBG loaded volume %f\n", after);
+        EXPECT_NEAR(after, nodeVolume(*doc.nodes()[i]), 1e-3);
+        std::fprintf(stderr, "DBG compared\n");
     }
 }
 

@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -83,9 +84,11 @@ json writeModel(const ImportedModel& m)
 {
     if (m.isMesh())
         return {{"type", "mesh"}, {"vertices", pack(m.vertices)}, {"triangles", pack(m.triangles)}};
+std::fprintf(stderr, "DBG write brep begin\n");
     std::ostringstream brep;
     brep.imbue(std::locale::classic());
     BRepTools::Write(m.brep, brep);
+    std::fprintf(stderr, "DBG write brep done\n");
     return {{"type", "brep"}, {"data", brep.str()}};
 }
 
@@ -98,10 +101,14 @@ std::shared_ptr<const ImportedModel> readModel(const json& j)
     in.imbue(std::locale::classic());
     TopoDS_Shape shape;
     BRep_Builder builder;
+std::fprintf(stderr, "DBG read begin\n");
     BRepTools::Read(shape, in, builder);
+    std::fprintf(stderr, "DBG read done\n");
     if (shape.IsNull())
         throw GeometryError("bad shape data");
-    return makeBrepModel(shape);
+    auto model = makeBrepModel(shape);
+    std::fprintf(stderr, "DBG model done\n");
+    return model;
 }
 
 json write(const Node& n)
