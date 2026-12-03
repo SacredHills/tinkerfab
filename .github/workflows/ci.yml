@@ -50,3 +50,53 @@ jobs:
       - if: runner.os == 'Windows'
         run: echo "TINKERFAB_ALLOW_NO_GL=1" >> "$GITHUB_ENV"
       - run: ctest --test-dir build --output-on-failure
+
+      - name: Bundle the Windows app
+        if: runner.os == 'Windows'
+        run: cmake -DBUILD=build -DPREFIX="$CONDA_PREFIX" -DOUT=dist/TinkerFab -P cmake/BundleWindows.cmake
+
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppDir=$PWD\dist\TinkerFab" "/DOutDir=$PWD\dist" packaging\tinkerfab.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path dist\TinkerFab -DestinationPath dist\TinkerFab-0.1.0-windows-x64-portable.zip
+
+      # Install, then run with only Windows itself on PATH, so that a DLL that
+      # was not shipped makes this fail.
+      - name: Test the installed app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = "$env:RUNNER_TEMP\installed"
+          $out = "$env:RUNNER_TEMP\smoke"
+          New-Item -ItemType Directory $out | Out-Null
+          Start-Process -Wait dist\TinkerFab-0.1.0-windows-x64-setup.exe `
+            -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$target"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:CONDA_PREFIX, Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          $p = Start-Process "$target\tinkerfab.exe" -ArgumentList "--smoke-test","$out" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the app hung" }
+          if ($p.ExitCode -ne 0) { throw "the app exited with $($p.ExitCode)" }
+          Get-ChildItem $out
+          if ((Get-Item "$out\smoke.stl").Length -lt 1000) { throw "bad STL" }
+          if (-not (Test-Path "$out\smoke.step")) { throw "no STEP" }
+
+      - name: Upload installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinkerFab-windows-installer
+          path: dist/*-setup.exe
+          if-no-files-found: error
+
+      - name: Upload portable zip
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinkerFab-windows-portable
+          path: dist/*-portable.zip
+          if-no-files-found: error
