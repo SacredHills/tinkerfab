@@ -82,7 +82,8 @@ has tried this and agrees.
 - [~] Grouping runs in the background with Cancel (no percentage; a cancelled job
       finishes unseen; resizing and loading still run on the UI thread)
 - [~] Windows installer and portable zip, built and smoke-tested in CI (unsigned)
-- [ ] AppImage/deb/rpm, DMG
+- [~] Mac disk images (not notarized) and an Ubuntu 24.04 `.deb`, smoke-tested in CI
+- [ ] AppImage or rpm for other Linux distributions; code signing
 - [ ] User documentation
 
 ## Next tasks, in order

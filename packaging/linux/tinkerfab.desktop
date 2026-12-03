@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TinkerFab
+Comment=Simple 3D CAD with sculpting
+Exec=tinkerfab
+Icon=tinkerfab
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;

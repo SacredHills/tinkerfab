@@ -16,27 +16,8 @@
 #include <QTimer>
 #include <spdlog/spdlog.h>
 
-#include <filesystem>
-
-#ifdef Q_OS_LINUX
-#include <cstring>
-#include <unistd.h>
-#endif
-
 int main(int argc, char** argv)
 {
-#ifdef Q_OS_LINUX
-    // An AppImage is one file, so AI apps start the AI helper through it.
-    if (argc == 2 && std::strcmp(argv[1], "--mcp") == 0) {
-        std::error_code error;
-        const auto self = std::filesystem::read_symlink("/proc/self/exe", error);
-        const auto helper = (self.parent_path() / "tinkerfab-mcp").string();
-        if (!error)
-            execl(helper.c_str(), "tinkerfab-mcp", static_cast<char*>(nullptr));
-        spdlog::error("the AI helper could not be started");
-        return 1;
-    }
-#endif
     QSurfaceFormat format;
     format.setVersion(3, 3);
     format.setProfile(QSurfaceFormat::CoreProfile);

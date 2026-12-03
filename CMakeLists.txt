@@ -86,6 +86,7 @@ endif()
 target_link_libraries(tinkerfab PRIVATE tfapp)
 set_target_properties(tinkerfab PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON
   MACOSX_BUNDLE_BUNDLE_NAME TinkerFab
+  MACOSX_BUNDLE_ICON_FILE tinkerfab.icns
   MACOSX_BUNDLE_GUI_IDENTIFIER io.github.sacredhills.tinkerfab)
 
 # The helper an AI app starts; it talks to the open window.
@@ -99,6 +100,10 @@ else()
 endif()
 
 install(TARGETS tinkerfab RUNTIME DESTINATION bin BUNDLE DESTINATION .)
+
+if(UNIX AND NOT APPLE)
+  include(cmake/Packaging.cmake)
+endif()
 
 if(TINKERFAB_BUILD_TESTS)
   enable_testing()

@@ -7,7 +7,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -25,12 +24,6 @@ namespace tf {
 namespace {
 QJsonObject entry()
 {
-#ifdef Q_OS_LINUX
-    // Inside an AppImage the helper's folder only exists while the app runs, so
-    // AI apps start the AppImage file itself.
-    if (const QString image = qEnvironmentVariable("APPIMAGE"); !image.isEmpty())
-        return {{"command", image}, {"args", QJsonArray{"--mcp"}}};
-#endif
     return {{"command", QDir::toNativeSeparators(helperPath())}};
 }
 
@@ -192,6 +185,11 @@ void showAiSetup(QWidget* parent)
         const QStringList files = claudeConfigFiles();
         if (!QFileInfo::exists(helperPath()))
             return result->setText("The helper program is missing. Reinstall TinkerFab.");
+        // A Mac app run from the disk image, or where it was downloaded, is run
+        // from a place that will not be there next time.
+        if (helperPath().startsWith("/Volumes/") || helperPath().contains("/AppTranslocation/"))
+            return result->setText("Drag TinkerFab into your Applications folder, open it "
+                                   "from there, then try again.");
         if (files.isEmpty())
             return result->setText("Claude Desktop was not found. Install it and open it once, "
                                    "then try again.");

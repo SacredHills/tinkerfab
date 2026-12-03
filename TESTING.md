@@ -28,6 +28,9 @@ official Python MCP client on Linux, and used from Claude Desktop on Windows.
 Configure with `-DTINKERFAB_BUILD_TESTS=OFF` to skip them.
 
 CI (`.github/workflows/ci.yml`) runs on Linux, Windows and macOS. The Windows
+CI also installs the `.deb` on a clean Ubuntu, and runs the Mac app from its disk
+image with the build libraries moved away; both run `--smoke-test` and start the AI
+helper. Nobody has yet used the Mac or Linux downloads by hand. The Windows
 runner only has OpenGL 3.0, so it sets `TINKERFAB_ALLOW_NO_GL` to skip the render
 test.
 

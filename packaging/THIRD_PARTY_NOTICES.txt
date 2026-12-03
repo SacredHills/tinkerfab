@@ -9,6 +9,8 @@ pugixml                   MIT          https://github.com/zeux/pugixml
 zlib                      zlib         https://zlib.net/
 NanoSVG                   zlib         https://github.com/memononen/nanosvg
 
-Qt and Open CASCADE are shipped as separate DLLs. You may replace them with your
-own compatible builds. Binaries come unmodified from https://conda-forge.org/,
-whose feedstocks record the exact sources.
+Qt and Open CASCADE are separate library files. You may replace them with your
+own compatible builds. The Windows and Mac downloads include binaries from
+https://conda-forge.org/, whose feedstocks record the exact sources (on the Mac,
+their library search paths are rewritten and they are re-signed). The Linux
+package includes no libraries: it uses your distribution's.

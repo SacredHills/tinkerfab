@@ -25,12 +25,33 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24"
           ctest --test-dir build --output-on-failure
 
+      - name: Build the .deb
+        run: cd build && cpack
+      # A clean Ubuntu with nothing but the package and what it asks for, so a
+      # library it forgot to depend on makes this fail.
+      - name: Test the installed package
+        run: |
+          docker run --rm -v "$PWD/build:/pkg:ro" ubuntu:24.04 bash -ec '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkg/tinkerfab_*.deb xvfb xauth libgl1-mesa-dri >/dev/null
+            mkdir /tmp/smoke
+            LIBGL_ALWAYS_SOFTWARE=1 timeout 120 xvfb-run -a tinkerfab --smoke-test /tmp/smoke
+            test -s /tmp/smoke/smoke.step
+            echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" | tinkerfab-mcp | grep -q serverInfo
+          '
+      - name: Upload the Linux package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinkerFab-linux-ubuntu-deb
+          path: build/tinkerfab_*.deb
+          if-no-files-found: error
+
   desktop:
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -44,7 +65,7 @@ jobs:
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
       - run: cmake --build build
       # GitHub's Windows machines only offer OpenGL 3.0, so the render test is
       # skipped there. Windows 3D rendering is therefore not covered by CI.
@@ -104,4 +125,36 @@ jobs:
         with:
           name: TinkerFab-windows-portable
           path: dist/*-portable.zip
+          if-no-files-found: error
+
+      - name: Bundle the Mac app
+        if: runner.os == 'macOS'
+        run: python3 packaging/bundle_mac.py build "$CONDA_PREFIX" dist
+
+      # Run the copy from the disk image with the build libraries moved away, so
+      # that one that was not put in the app makes this fail.
+      - name: Test the packaged Mac app
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" dist/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/TinkerFab.app" "$RUNNER_TEMP/TinkerFab.app"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          app="$RUNNER_TEMP/TinkerFab.app/Contents/MacOS"
+          mkdir "$RUNNER_TEMP/smoke"
+          prefix="$CONDA_PREFIX"
+          /bin/mv "$prefix" "$prefix.hidden"
+          status=0
+          env -i HOME="$HOME" "$app/tinkerfab" --smoke-test "$RUNNER_TEMP/smoke" || status=$?
+          answer=$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | env -i HOME="$HOME" "$app/tinkerfab-mcp") || status=$?
+          /bin/mv "$prefix.hidden" "$prefix"
+          test "$status" = 0
+          case "$answer" in *serverInfo*) ;; *) echo "the AI helper did not answer: $answer"; exit 1 ;; esac
+          test -s "$RUNNER_TEMP/smoke/smoke.step"
+
+      - name: Upload the Mac app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinkerFab-mac-${{ runner.arch == 'ARM64' && 'apple-silicon' || 'intel' }}
+          path: dist/*.dmg
           if-no-files-found: error

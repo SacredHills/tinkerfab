@@ -53,17 +53,32 @@ provider. It cannot open or import files, and it writes exports and project copi
 only as new files in `Documents/TinkerFab AI`. Any program running as you could use
 the connection while it is on.
 
-## Download for Windows (64-bit)
+## Download
 
 Open the newest successful run on the
 [CI page](https://github.com/SacredHills/tinkerfab/actions/workflows/ci.yml?query=branch%3Amain),
-scroll to **Artifacts** and download `TinkerFab-windows-installer` (or
-`TinkerFab-windows-portable`, which needs no installation). GitHub requires you to
-be signed in, and removes old artifacts after a while. Unzip, then run the setup
-file. It is not code-signed, so Windows SmartScreen may warn: choose
+scroll to **Artifacts** and pick your system. GitHub requires you to be signed in,
+removes old artifacts after a while, and wraps each download in a zip: unzip it
+first. Nothing is code-signed or notarized, so your system may warn you.
+
+**Windows (64-bit):** `TinkerFab-windows-installer` (or `TinkerFab-windows-portable`,
+which needs no installation). If SmartScreen warns, choose
 **More info > Run anyway**.
 
-Linux and macOS have no packages yet: build from source.
+**Mac:** `TinkerFab-mac-apple-silicon` (M1 and later) or `TinkerFab-mac-intel`. Open
+the `.dmg` and drag TinkerFab into Applications. The first time, macOS refuses to
+open it: go to **System Settings > Privacy & Security** and press **Open Anyway**.
+If an AI app then cannot start the TinkerFab helper, run
+`xattr -dr com.apple.quarantine /Applications/TinkerFab.app` in Terminal.
+
+**Linux (Ubuntu 24.04, 64-bit):** `TinkerFab-linux-ubuntu-deb`. Install it with
+
+```sh
+sudo apt install ./tinkerfab_0.1.0_amd64.deb
+```
+
+It should also work on distributions built on Ubuntu 24.04, such as Linux Mint 22,
+but that is untested. For other distributions, build from source.
 
 ## Build
 
