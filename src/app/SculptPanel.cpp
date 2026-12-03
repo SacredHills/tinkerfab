@@ -34,7 +34,7 @@ SculptPanel::SculptPanel(Document& doc, Viewport& viewport, QWidget* parent)
     auto* form = new QFormLayout;
     softness_ = length("claySoftness", 3);
     softness_->setToolTip("How far the shapes flow into each other. 0 keeps joins sharp.");
-    detail_ = combo("clayDetail", {"Low", "Medium", "High"});
+    detail_ = combo("clayDetail", {"Low", "Medium", "High", "Very high"});
     detail_->setCurrentIndex(1);
     form->addRow("Softness", softness_);
     form->addRow("Detail", detail_);
@@ -47,14 +47,17 @@ SculptPanel::SculptPanel(Document& doc, Viewport& viewport, QWidget* parent)
     layout->addWidget(sculptButton_);
     auto* grid = new QGridLayout;
     brushes_ = new QButtonGroup(this);
-    const char* const names[] = {"Pull", "Push", "Puff", "Smooth", "Flatten", "Grab"};
+    const char* const names[] = {"Pull", "Push", "Puff",  "Smooth",
+                                 "Flatten", "Grab", "Crease", "Pinch"};
     const char* const tips[] = {"Raise the surface (Ctrl pushes)",
                                 "Dent the surface (Ctrl pulls)",
                                 "Swell every part outwards",
                                 "Even out bumps (or hold Shift with any brush)",
                                 "Press an area flat",
-                                "Drag a part somewhere else: arms, ears, noses"};
-    for (int i = 0; i < 6; ++i) {
+                                "Drag a part somewhere else: arms, ears, noses",
+                                "Cut a sharp line: mouths, fingers, folds (Ctrl raises one)",
+                                "Gather the surface together to sharpen an edge"};
+    for (int i = 0; i < 8; ++i) {
         auto* b = button(qPrintable(QString("brush%1").arg(names[i])), names[i]);
         b->setCheckable(true);
         b->setChecked(i == 0);
@@ -73,14 +76,21 @@ SculptPanel::SculptPanel(Document& doc, Viewport& viewport, QWidget* parent)
     mirror_ = new QCheckBox("Mirror left and right");
     mirror_->setObjectName("sculptMirror");
     mirror_->setChecked(true);
+    addDetail_ = new QCheckBox("Add detail as I brush");
+    addDetail_->setObjectName("sculptAddDetail");
+    addDetail_->setChecked(true);
+    addDetail_->setToolTip("A small brush makes the skin finer where it touches.");
     settings->addRow("Size", brushSize_);
     settings->addRow("Strength", strength_);
     settings->addRow(mirror_);
+    settings->addRow(addDetail_);
     layout->addLayout(settings);
     evenOut_ = button("evenOut", "Even out the skin");
-    evenOut_->setToolTip("Rebuilds the triangles after a lot of pulling.");
+    evenOut_->setToolTip("Rebuilds the triangles evenly at the Detail chosen above. Very fine "
+                         "creases soften.");
     layout->addWidget(evenOut_);
     layout->addWidget(note("Drag on the clay to sculpt. Drag beside it to turn the view. "
+                           "For fine detail, zoom in and make the brush smaller. "
                            "Esc to finish."));
     layout->addStretch();
 
@@ -106,6 +116,7 @@ SculptPanel::SculptPanel(Document& doc, Viewport& viewport, QWidget* parent)
     connect(brushSize_, &QDoubleSpinBox::valueChanged, this, [this] { sendBrush(); });
     connect(strength_, &QSlider::valueChanged, this, [this] { sendBrush(); });
     connect(mirror_, &QCheckBox::toggled, this, [this] { sendBrush(); });
+    connect(addDetail_, &QCheckBox::toggled, this, [this] { sendBrush(); });
     
     connect(&viewport_, &Viewport::sculptChanged, this, &SculptPanel::refresh);
     refresh();
@@ -158,6 +169,7 @@ void SculptPanel::sendBrush()
     s.radius = std::max(0.1, brushSize_->mm());
     s.strength = strength_->value() / 100.0;
     s.mirror = mirror_->isChecked();
+    s.addDetail = addDetail_->isChecked();
     viewport_.setSculptSettings(s);
 }
 
@@ -171,7 +183,7 @@ void SculptPanel::blendIntoClay(const Document::Ids& ids, double softness)
             chosen.push_back(n);
     if (chosen.empty())
         return;
-    const int cells[] = {40, 64, 96};
+    const int cells[] = {40, 64, 96, 150};
     NodeId made = 0;
     Status s;
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);

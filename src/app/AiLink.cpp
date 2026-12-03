@@ -559,10 +559,10 @@ struct Call {
     {
         const auto which = ids();
         const auto objects = chosen(which);
-        const int cells[] = {40, 64, 96};
+        const int cells[] = {40, 64, 96, 150};
         const double softness = num(a, "softness", 3);
         Node clay = makeClayNode(blendClay(
-            objects, std::max(0.0, softness), cells[pick(a, "detail", {"low", "medium", "high"}, 1)]));
+            objects, std::max(0.0, softness), cells[pick(a, "detail", {"low", "medium", "high", "very_high"}, 1)]));
         for (const auto& n : objects)
             if (!n->hole) {
                 clay.color = n->color;
@@ -584,36 +584,42 @@ struct Call {
         ClaySculpt clay(clayOf(*n));
         if (boolean(a, "mirror", true))
             clay.setMirror(n->position.x);
+        clay.setAddDetail(boolean(a, "add_detail", true));
+        int touches = 0;
         for (const Json& s : strokes) {
             if (!s.is_object())
                 throw Refused("Every stroke must be an object.");
-            const auto brush = Brush(pick(
-                s, "brush", {"pull", "push", "puff", "smooth", "flatten", "grab"}, -1));
+            const auto brush = Brush(pick(s, "brush",
+                                          {"pull", "push", "puff", "smooth", "flatten", "grab",
+                                           "crease", "pinch", "ridge"},
+                                          -1));
             const Vec3 wanted = vec(s.value("point", Json()), "point");
             const double radius = need(s, "radius");
             if (radius < 0.1)
                 throw Refused("radius must be at least 0.1 mm.");
-            // The nearest point of the skin.
-            const auto& v = clay.mesh().vertices;
-            Vec3 at;
-            double best = 1e300;
-            for (std::size_t i = 0; i + 2 < v.size(); i += 3) {
-                const Vec3 p{v[i], v[i + 1], v[i + 2]};
-                const double d = dot(p - wanted, p - wanted);
-                if (d < best) {
-                    best = d;
-                    at = p;
-                }
-            }
+            const Vec3 at = clay.nearest(wanted);
             if (brush == Brush::Grab) {
                 clay.beginGrab(at, radius);
                 clay.grab(vec(s.value("to", Json()), "to") - at);
+                clay.endGrab();
                 continue;
             }
             const double strength = std::clamp(num(s, "strength", 0.5), 0.0, 1.0);
             const int repeat = std::clamp(int(num(s, "repeat", 1)), 1, 30);
-            for (int i = 0; i < repeat; ++i)
-                clay.dab(brush, at, radius, strength);
+            // With "to", the brush is drawn along a line over the surface.
+            const bool line = s.contains("to");
+            const Vec3 end = line ? vec(s.at("to"), "to") : wanted;
+            const double far = length(end - wanted);
+            const int steps = line ? int(std::min(std::ceil(far / (radius * 0.25)), 200.0)) : 0;
+            touches += (steps + 1) * repeat;
+            if (touches > 3000)
+                throw Refused("That is too much brushing for one call. Split it up.");
+            for (int k = 0; k <= steps; ++k) {
+                const double t = steps ? double(k) / steps : 0;
+                const Vec3 spot = k ? clay.nearest(wanted + (end - wanted) * t) : at;
+                for (int i = 0; i < repeat; ++i)
+                    clay.dab(brush, spot, radius, strength);
+            }
         }
         return edit(n->id, [&](Node& copy) { setClay(copy, clay.mesh()); });
     }

@@ -866,6 +866,7 @@ void Viewport::startSculpt(NodeId id)
     sculptNode_ = node;
     mirrorX_ = node->position.x;
     sculpt_->setMirror(sculptSettings_.mirror ? std::optional(mirrorX_) : std::nullopt);
+    sculpt_->setAddDetail(sculptSettings_.addDetail);
     stroking_ = false;
     sculptDirty_ = true;
     brushAt_.reset();
@@ -891,8 +892,10 @@ void Viewport::stopSculpt()
 void Viewport::setSculptSettings(const SculptSettings& s)
 {
     sculptSettings_ = s;
-    if (sculpt_)
+    if (sculpt_) {
         sculpt_->setMirror(s.mirror ? std::optional(mirrorX_) : std::nullopt);
+        sculpt_->setAddDetail(s.addDetail);
+    }
     update();
 }
 
@@ -915,6 +918,8 @@ void Viewport::sculptPress(const QPointF& screen, Qt::KeyboardModifiers keys)
             strokeBrush_ = Brush::Push;
         else if (strokeBrush_ == Brush::Push)
             strokeBrush_ = Brush::Pull;
+        else if (strokeBrush_ == Brush::Crease)
+            strokeBrush_ = Brush::Ridge;
     }
     stroking_ = true;
     strokeChanged_ = false;
@@ -968,6 +973,12 @@ void Viewport::sculptRelease(bool keep)
     if (!stroking_)
         return;
     stroking_ = false;
+    if (strokeBrush_ == Brush::Grab) {
+        sculpt_->endGrab();
+        sculptDirty_ = true;
+    }
+    if (sculpt_->full())
+        emit message("This clay is as detailed as it can get.");
     if (!strokeChanged_ || !sculptNode_)
         return;
     const NodeId id = sculptNode_->id;
@@ -1006,6 +1017,7 @@ void Viewport::syncSculpt()
     sculptNode_ = node;
     sculpt_ = std::make_unique<ClaySculpt>(clayOf(*node));
     sculpt_->setMirror(sculptSettings_.mirror ? std::optional(mirrorX_) : std::nullopt);
+    sculpt_->setAddDetail(sculptSettings_.addDetail);
     brushAt_.reset();
     sculptDirty_ = true;
 }

@@ -98,7 +98,8 @@ public:
     struct SculptSettings {
         Brush brush = Brush::Pull;
         double radius = 5, strength = 0.5;
-        bool mirror = true; // both sides, across the object's middle (X)
+        bool mirror = true;    // both sides, across the object's middle (X)
+        bool addDetail = true; // split the skin finer under a small brush
     };
     void startSculpt(NodeId id);
     void stopSculpt();

@@ -37,7 +37,7 @@ private:
     LengthBox *softness_, *brushSize_;
     QComboBox* detail_;
     QSlider* strength_;
-    QCheckBox* mirror_;
+    QCheckBox *mirror_, *addDetail_;
     QButtonGroup* brushes_;
     QPushButton *makeClay_, *sculptButton_, *evenOut_;
 };

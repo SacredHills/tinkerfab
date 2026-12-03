@@ -23,7 +23,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
 
 The AI connection tests cover both protocol styles, the tools, the file limits and
 a round trip through the real helper program. It was also driven by hand with the
-official Python MCP client on Linux; it has not been tried with Claude Desktop.
+official Python MCP client on Linux, and used from Claude Desktop on Windows.
 
 Configure with `-DTINKERFAB_BUILD_TESTS=OFF` to skip them.
 

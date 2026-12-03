@@ -691,6 +691,24 @@ TEST_F(Ui, ShapesBlendIntoClayAndStrokesSculptItOneUndoEach)
     window.action("redo")->trigger();
     EXPECT_GT(size(), top + 0.2);
 
+    // A small crease brush splits the skin where it is drawn, as one undo step.
+    const auto triangles = [&] { return only()->model->triangles.size(); };
+    const auto coarse = triangles();
+    panel.findChild<QPushButton*>("brushCrease")->click();
+    auto* brushSize = panel.findChild<QDoubleSpinBox*>("brushSize");
+    brushSize->setValue(brushSize->value() / 4);
+    EXPECT_EQ(view().sculptSettings().brush, Brush::Crease);
+    EXPECT_TRUE(view().sculptSettings().addDetail);
+    drag(view().project({-4, -3, 20}), view().project({4, -3, 20}));
+    EXPECT_GT(triangles(), coarse + 100);
+    EXPECT_TRUE(only()->model->watertight);
+    window.action("undo")->trigger();
+    EXPECT_EQ(triangles(), coarse);
+    panel.findChild<QCheckBox*>("sculptAddDetail")->click();
+    drag(view().project({-4, -3, 20}), view().project({4, -3, 20}));
+    EXPECT_EQ(triangles(), coarse) << "switched off, brushing keeps the triangles";
+    window.action("undo")->trigger();
+
     panel.findChild<QPushButton*>("evenOut")->click();
     EXPECT_TRUE(view().sculpting());
     panel.findChild<QPushButton*>("sculpt")->click();
@@ -877,6 +895,17 @@ TEST_F(Ui, AiBlendsAndSculptsClay)
                                  {"radius", 5}}}}});
     ASSERT_FALSE(result.value("isError", true)) << textOf(result);
     EXPECT_GT(worldBounds(*only()).max.z, top + 3);
+
+    // A line drawn with a small crease brush gives the skin more triangles there.
+    const auto count = [&] { return only()->model->triangles.size(); };
+    const auto before = count();
+    const auto line = ai.run(
+        "sculpt", {{"id", only()->id},
+                   {"strokes", {{{"brush", "crease"}, {"point", {-5, -10, 10}},
+                                 {"to", {5, -10, 10}}, {"radius", 1}}}}});
+    ASSERT_FALSE(line.value("isError", true)) << textOf(line);
+    EXPECT_GT(count(), before + 200);
+    EXPECT_TRUE(only()->model->watertight);
 }
 
 TEST_F(Ui, AiSavesOnlyNewFilesInItsOwnFolder)

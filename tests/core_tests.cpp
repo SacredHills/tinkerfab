@@ -1105,3 +1105,79 @@ TEST(Clay, BrushesShapeTheSkinSymmetricallyAndItSaves)
     EXPECT_TRUE(loaded.nodes()[0]->clay);
     EXPECT_NEAR(nodeVolume(*loaded.nodes()[0]), nodeVolume(pulled), 0.01);
 }
+
+TEST(Clay, ASmallBrushMakesTheSkinFinerAndKeepsItClosed)
+{
+    const auto ball = std::make_shared<Node>(shape("sphere", {0, 0, 20}, {40, 40, 40}));
+    const ClayMesh coarse = clayOf(makeClayNode(blendClay({ball}, 0, 24))); // ~1.7 mm cells
+    const auto front = [](const ClaySculpt& s, double x, double z) {
+        const auto hit = s.raycast({x, -100, z}, {0, 1, 0});
+        return hit ? hit->point.y : 0.0;
+    };
+
+    // A brush much smaller than the triangles still has something to shape.
+    ClaySculpt plain(coarse), fine(coarse);
+    plain.setAddDetail(false);
+    const double before = front(fine, 0.2, 20.3);
+    for (ClaySculpt* s : {&plain, &fine})
+        for (int i = 0; i < 8; ++i)
+            s->dab(Brush::Pull, {0.2, before, 20.3}, 0.8, 1);
+    EXPECT_EQ(plain.mesh().triangles.size(), coarse.triangles.size());
+    EXPECT_GT(fine.mesh().triangles.size(), coarse.triangles.size());
+    EXPECT_LT(front(fine, 0.2, 20.3), before - 0.3) << "a bump rose";
+    EXPECT_NEAR(front(fine, 4, 20), front(plain, 4, 20), 0.05) << "only there";
+    EXPECT_TRUE(makeClayNode(fine.mesh()).model->watertight);
+    // The detail stays local, and splitting alone keeps the ball its shape.
+    EXPECT_LT(fine.mesh().triangles.size(), coarse.triangles.size() + 3000);
+    const Node split = makeClayNode(fine.mesh());
+    EXPECT_NEAR(nodeVolume(split), nodeVolume(makeClayNode(coarse)), 15);
+
+    // No slivers: every new triangle keeps reasonable corners.
+    const ClayMesh& m = fine.mesh();
+    const auto at = [&](std::uint32_t i) {
+        return Vec3{m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]};
+    };
+    const auto worst = [&](const ClayMesh& mesh) {
+        double least = 1e9;
+        for (std::size_t t = coarse.triangles.size(); t < mesh.triangles.size(); t += 3) {
+            const Vec3 a = at(mesh.triangles[t]), b = at(mesh.triangles[t + 1]),
+                       c = at(mesh.triangles[t + 2]);
+            const double sides = dot(b - a, b - a) + dot(c - b, c - b) + dot(a - c, a - c);
+            least = std::min(least, 2 * std::sqrt(3) * length(cross(b - a, c - a)) / sides);
+        }
+        return least; // 1 for equilateral, 0 for flat
+    };
+    EXPECT_GT(worst(m), 0.1);
+
+    // Grabbing splits what it stretches.
+    fine.beginGrab({0, 0, 40}, 3);
+    fine.grab({0, 0, 8});
+    const auto held = fine.mesh().triangles.size();
+    fine.endGrab();
+    EXPECT_GT(fine.mesh().triangles.size(), held);
+    EXPECT_TRUE(makeClayNode(fine.mesh()).model->watertight);
+}
+
+TEST(Clay, CreaseCutsRidgeRaisesAndPinchGathers)
+{
+    const auto cube = std::make_shared<Node>(shape("sphere", {0, 0, 20}, {40, 40, 40}));
+    const ClayMesh start = clayOf(makeClayNode(blendClay({cube}, 0, 64)));
+    const auto depth = [](const ClaySculpt& s, double z) {
+        const auto hit = s.raycast({0, -100, z}, {0, 1, 0});
+        return hit ? hit->point.y : 0.0;
+    };
+    const auto apply = [&](Brush brush) {
+        ClaySculpt s(start);
+        for (double x = -6; x <= 6; x += 0.5)
+            for (int i = 0; i < 3; ++i)
+                s.dab(brush, s.nearest({x, -20, 20}), 2, 0.7);
+        EXPECT_TRUE(makeClayNode(s.mesh()).model->watertight);
+        return s;
+    };
+    const ClaySculpt creased = apply(Brush::Crease), raised = apply(Brush::Ridge),
+                     pinched = apply(Brush::Pinch);
+    EXPECT_GT(depth(creased, 20), -19.5) << "a groove";
+    EXPECT_NEAR(depth(creased, 24), depth(ClaySculpt(start), 24), 0.1) << "a narrow one";
+    EXPECT_LT(depth(raised, 20), -20.5) << "a ridge";
+    EXPECT_NEAR(depth(pinched, 20), -20, 0.6) << "pinching does not raise or dig much";
+}

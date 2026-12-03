@@ -63,13 +63,14 @@ has tried this and agrees.
 - [x] Screws, nuts and threaded holes (60 degree thread, built as triangle meshes;
       fit gap not yet verified with test prints)
 - [ ] Workplanes
-- [~] Clay sculpting (blend shapes, six brushes, mirroring; no painting, no
-      adaptive detail: "Even out" rebuilds the whole skin)
+- [~] Clay sculpting (blend shapes, brushes, mirroring, finer triangles under
+      small brushes; no painting or masking; triangles are only ever added until
+      "Even out" rebuilds the whole skin, which softens fine creases)
 - [~] Text shapes (single line, installed fonts); no mechanical or architectural
       shapes yet
 
-- [~] AI connection over MCP (not yet tried with a real AI app; no import, and no
-      Cancel for a slow AI operation)
+- [~] AI connection over MCP (no import, no Cancel for a slow AI operation, no
+      close-up screenshots)
 
 ## Phase 6: Parametric history
 - [ ] Feature history, editing, suppression, dependency-aware recompute

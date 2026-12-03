@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -24,6 +25,12 @@ namespace tf {
 namespace {
 QJsonObject entry()
 {
+#ifdef Q_OS_LINUX
+    // Inside an AppImage the helper's folder only exists while the app runs, so
+    // AI apps start the AppImage file itself.
+    if (const QString image = qEnvironmentVariable("APPIMAGE"); !image.isEmpty())
+        return {{"command", image}, {"args", QJsonArray{"--mcp"}}};
+#endif
     return {{"command", QDir::toNativeSeparators(helperPath())}};
 }
 
@@ -154,7 +161,11 @@ void showAiSetup(QWidget* parent)
         return l;
     };
     note("<b>Claude Desktop</b><br>"
+#ifdef Q_OS_WIN
          "1. Quit Claude Desktop completely (right-click its icon by the clock, then Quit).<br>"
+#else
+         "1. Quit Claude Desktop completely.<br>"
+#endif
          "2. Press the button below, then open Claude Desktop again.<br>"
          "3. Keep TinkerFab open with <b>AI &gt; Allow AI to connect</b> ticked, then ask "
          "for something, such as “build me a snowman in TinkerFab”.");

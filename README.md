@@ -26,7 +26,9 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Split objects with a flat cut
 - Advanced tools: round or bevel edges, hollow out, patterns, screws, nuts and
   threaded holes, sketch then extrude or spin
-- Clay sculpting (the Sculpt tab): blend shapes into one smooth skin and shape it with brushes
+- Clay sculpting (the Sculpt tab): blend shapes into one smooth skin and shape it with brushes.
+  A small brush makes the skin finer where it touches, and Crease and Pinch cut
+  and sharpen lines (zoom in and reduce the brush size for fine work)
 - Export STL (binary or text), 3MF, OBJ and STEP
 - AI connection: AI apps that support MCP can build in the open window (below)
 

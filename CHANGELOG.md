@@ -20,6 +20,8 @@ export. Windows installer and portable zip built by CI.
   patterns, screws, nuts and threaded holes, and sketches that extrude or spin.
 - Clay sculpting (its own tab beside Shapes): blend shapes into one skin, then pull, push, puff, smooth,
   flatten and grab, with left/right mirroring.
+- Finer sculpting: small brushes add detail where they touch; Crease and Pinch
+  brushes; a "Very high" blend detail. AI apps can draw brush lines.
 - Side panels are fixed in place, with Properties and Advanced as tabs.
 - Split tool: cut objects with a flat plane, with a preview.
 - OBJ export. Application icon, About box, recent projects, remembered window.

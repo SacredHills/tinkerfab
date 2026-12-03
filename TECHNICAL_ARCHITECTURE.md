@@ -48,7 +48,10 @@ STEP export of a thread is therefore faceted.
 
 `Clay.cpp` samples a signed distance field of the chosen objects on a grid, joins
 them with a smooth minimum (holes subtract) and extracts a closed triangle surface.
-Brushes move vertices only; each stroke is one document edit. Clay is a mesh, so
+Brushes move vertices. Before a brush acts, triangles under it whose sides are
+longer than a fifth of its radius are split (longest side first, new points placed
+on the curved surface), which keeps the skin closed; nothing is merged again, and
+splitting stops at 300,000 points. Each stroke is one document edit. Clay is a mesh, so
 booleans and export treat it like an imported STL.
 
 ## AI connection
