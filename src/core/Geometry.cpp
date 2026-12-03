@@ -742,7 +742,8 @@ void validate(const Node& node)
 }
 
 std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
-                                                   std::vector<std::uint32_t> triangles)
+                                                   std::vector<std::uint32_t> triangles,
+                                                   bool smooth)
 {
     auto m = std::make_shared<ImportedModel>();
     const size_t vertexCount = vertices.size() / 3;
@@ -787,7 +788,8 @@ std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
             const auto key = std::minmax(from, to);
             auto& use = uses[key];
             ++(from < to ? use.first : use.second);
-            normals[key].push_back(normal);
+            if (!smooth)
+                normals[key].push_back(normal);
         }
     }
     m->watertight = std::all_of(uses.begin(), uses.end(), [](const auto& u) {
@@ -798,6 +800,21 @@ std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
             for (std::uint32_t i : {key.first, key.second})
                 for (int d = 0; d < 3; ++d)
                     mesh.edges.push_back(vertices[3 * i + d]);
+
+    if (smooth) { // one blended normal per shared corner
+        std::vector<Vec3> sum(vertexCount);
+        for (size_t t = 0; t < triangles.size(); t += 3) {
+            const Vec3 a = point(triangles[t]);
+            const Vec3 n = cross(point(triangles[t + 1]) - a, point(triangles[t + 2]) - a);
+            for (int k = 0; k < 3; ++k)
+                sum[triangles[t + k]] = sum[triangles[t + k]] + n;
+        }
+        for (size_t c = 0; c < triangles.size(); ++c) {
+            const Vec3 n = normalized(sum[triangles[c]]);
+            for (int d = 0; d < 3; ++d)
+                mesh.normals[3 * c + d] = float(n[d]);
+        }
+    }
 
     m->vertices = std::move(vertices);
     m->triangles = std::move(triangles);

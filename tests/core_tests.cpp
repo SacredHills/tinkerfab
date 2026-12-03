@@ -1,3 +1,4 @@
+#include "core/Clay.h"
 #include "core/Shaping.h"
 #include "core/Threads.h"
 #include "core/Import.h"
@@ -1033,4 +1034,74 @@ TEST(Threads, ANutSitsOnItsScrewWithoutTouching)
     if (met) {
         EXPECT_LT(nodeVolume(*doc.find(overlap)), 0.05);
     }
+}
+
+TEST(Clay, ShapesMeltIntoOneClosedSkinAndHolesCarveIt)
+{
+    const auto a = std::make_shared<Node>(shape("sphere", {0, 0, 10}, {20, 20, 20}));
+    const auto b = std::make_shared<Node>(shape("sphere", {0, 0, 24}, {14, 14, 14}));
+    const Node hard = makeClayNode(blendClay({a, b}, 0, 64));
+    const Node soft = makeClayNode(blendClay({a, b}, 6, 64));
+    ASSERT_TRUE(hard.model->watertight);
+    ASSERT_TRUE(soft.model->watertight);
+    EXPECT_NEAR(worldBounds(hard).min.z, 0, 0.4);
+    EXPECT_NEAR(worldBounds(hard).max.z, 31, 0.4);
+    const double balls = 4.0 / 3 * kPi * (1000 + 343);
+    EXPECT_NEAR(nodeVolume(hard), balls, balls * 0.04);
+    EXPECT_GT(nodeVolume(soft), nodeVolume(hard) + 50) << "softness fills the neck";
+
+    auto hole = shape("cylinder", {0, 0, 10}, {6, 6, 40});
+    hole.hole = true;
+    const Node drilled = makeClayNode(blendClay({a, std::make_shared<Node>(hole)}, 0, 64));
+    EXPECT_TRUE(drilled.model->watertight);
+    EXPECT_LT(nodeVolume(drilled), 4.0 / 3 * kPi * 1000 - 400);
+
+    // Awkward shapes: touching corners, thin parts, many crossings.
+    for (int detail : {24, 40, 96}) {
+        const auto c = std::make_shared<Node>(shape("torus", {0, 0, 4}, {30, 30, 8}));
+        const auto d = std::make_shared<Node>(shape("cube", {17, 17, 10}, {10, 10, 10}));
+        const auto e = std::make_shared<Node>(shape("cube", {27, 27, 20}, {10, 10, 10}));
+        EXPECT_TRUE(makeClayNode(blendClay({c, d, e}, 0, detail)).model->watertight) << detail;
+    }
+    EXPECT_THROW(blendClay({std::make_shared<Node>(hole)}, 1, 64), GeometryError);
+}
+
+TEST(Clay, BrushesShapeTheSkinSymmetricallyAndItSaves)
+{
+    const auto ball = std::make_shared<Node>(shape("sphere", {0, 0, 10}, {20, 20, 20}));
+    ClaySculpt sculpt(clayOf(makeClayNode(blendClay({ball}, 0, 64))));
+    const double before = nodeVolume(makeClayNode(sculpt.mesh()));
+
+    const auto hit = sculpt.raycast({6, -100, 10}, {0, 1, 0});
+    ASSERT_TRUE(hit);
+    EXPECT_NEAR(hit->point.y, -8, 0.3);
+    sculpt.setMirror(0.0);
+    for (int i = 0; i < 8; ++i)
+        sculpt.dab(Brush::Pull, hit->point, 4, 0.8);
+    Node pulled = makeClayNode(sculpt.mesh());
+    EXPECT_TRUE(pulled.model->watertight);
+    EXPECT_GT(nodeVolume(pulled), before + 10);
+    const auto left = sculpt.raycast({-6, -100, 10}, {0, 1, 0});
+    const auto right = sculpt.raycast({6, -100, 10}, {0, 1, 0});
+    ASSERT_TRUE(left && right);
+    EXPECT_LT(right->point.y, -9);
+    EXPECT_NEAR(left->point.y, right->point.y, 0.15);
+
+    for (Brush b : {Brush::Push, Brush::Puff, Brush::Smooth, Brush::Flatten})
+        sculpt.dab(b, hit->point, 5, 0.5);
+    sculpt.setMirror(std::nullopt);
+    sculpt.beginGrab({0, 0, 20}, 6);
+    sculpt.grab({0, 0, 5});
+    pulled = makeClayNode(sculpt.mesh());
+    EXPECT_NEAR(worldBounds(pulled).max.z, 25, 0.5);
+    EXPECT_TRUE(pulled.model->watertight);
+
+    TempDir dir;
+    Document doc, loaded;
+    doc.add(pulled);
+    CameraState camera;
+    ASSERT_TRUE(saveProject(doc, camera, dir.path / "c.cadproj"));
+    ASSERT_TRUE(loadProject(dir.path / "c.cadproj", loaded, camera));
+    EXPECT_TRUE(loaded.nodes()[0]->clay);
+    EXPECT_NEAR(nodeVolume(*loaded.nodes()[0]), nodeVolume(pulled), 0.01);
 }

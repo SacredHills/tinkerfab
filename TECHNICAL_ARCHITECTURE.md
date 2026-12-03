@@ -44,6 +44,13 @@ watertight triangle meshes (rings at shared angles), which is far more robust th
 helical B-Rep booleans; their settings are kept on the node so they can be rebuilt.
 STEP export of a thread is therefore faceted.
 
+## Clay
+
+`Clay.cpp` samples a signed distance field of the chosen objects on a grid, joins
+them with a smooth minimum (holes subtract) and extracts a closed triangle surface.
+Brushes move vertices only; each stroke is one document edit. Clay is a mesh, so
+booleans and export treat it like an imported STL.
+
 ## Import
 
 `Import.cpp` reads STL/OBJ (own parsers), STEP (OCCT) and SVG (NanoSVG, then exact

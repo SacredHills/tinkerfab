@@ -4,11 +4,13 @@
 
 #include <QWidget>
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QSlider;
 class QSpinBox;
 class QToolBox;
 
@@ -38,6 +40,9 @@ private:
     QWidget* patternPage();
     QWidget* threadPage();
     QWidget* sketchPage();
+    QWidget* sculptPage();
+    void blendIntoClay(const Document::Ids& ids, double softness);
+    void sendBrush(); // tell the view how the brush is set
     void report(const Status& status, const QString& done = {});
     NodePtr single() const;
     void applyEdges();
@@ -57,6 +62,14 @@ private:
     std::shared_ptr<const ThreadSpec> shownSpec_;
 
     QToolBox* pages_;
+    int sculptIndex_ = 0;
+
+    LengthBox *softness_, *brushSize_;
+    QComboBox* detail_;
+    QSlider* strength_;
+    QCheckBox* mirror_;
+    QButtonGroup* brushes_;
+    QPushButton *makeClay_, *sculptButton_, *evenOut_;
 
     QPushButton *pick_, *allEdges_, *applyEdges_;
     QComboBox* edgeStyle_;

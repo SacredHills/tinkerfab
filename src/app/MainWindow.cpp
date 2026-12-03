@@ -346,7 +346,7 @@ void MainWindow::createActions()
             "Dragged objects line up with others (hold Alt to stop that).\n\n"
             "Import: File menu, the toolbar, or drop an STL, OBJ, 3MF, STEP or SVG file on the window\n\n"
             "Advanced tab (next to Properties): round edges, hollow out, patterns, "
-            "screws and nuts, sketching\n\n"
+            "screws and nuts, sketching, clay sculpting\n\n"
             "Split: select, press the Split button or Ctrl+K, choose where to cut\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });

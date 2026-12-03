@@ -26,6 +26,7 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Split objects with a flat cut
 - Advanced tools: round or bevel edges, hollow out, patterns, screws, nuts and
   threaded holes, sketch then extrude or spin
+- Clay sculpting: blend shapes into one smooth skin and shape it with brushes
 - Export STL (binary or text), 3MF, OBJ and STEP
 
 ## Download for Windows (64-bit)

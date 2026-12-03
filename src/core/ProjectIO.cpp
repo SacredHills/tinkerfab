@@ -119,11 +119,11 @@ json writeModel(const ImportedModel& m)
     return {{"type", "brep"}, {"data", brep.str()}};
 }
 
-std::shared_ptr<const ImportedModel> readModel(const json& j)
+std::shared_ptr<const ImportedModel> readModel(const json& j, bool smooth)
 {
     if (j.at("type") == "mesh")
         return makeMeshModel(unpack<float>(j.at("vertices").get<std::string>()),
-                             unpack<std::uint32_t>(j.at("triangles").get<std::string>()));
+                             unpack<std::uint32_t>(j.at("triangles").get<std::string>()), smooth);
     const TempFile file;
     std::ofstream(file.path, std::ios::binary) << j.at("data").get<std::string>();
     TopoDS_Shape shape;
@@ -156,6 +156,8 @@ json write(const Node& n)
         j["wall"] = n.wall;
         if (n.model)
             j["model"] = writeModel(*n.model);
+        if (n.clay)
+            j["clay"] = true;
         if (n.thread) {
             const ThreadSpec& t = *n.thread;
             j["thread"] = {{"type", int(t.type)},     {"diameter", t.diameter},
@@ -204,8 +206,10 @@ std::shared_ptr<Node> read(const json& j, int depth)
         n->cornerRadius = j.value("cornerRadius", 0.0);
         n->sides = j.value("sides", 6);
         n->wall = j.value("wall", 2.0);
-        if (n->kind == ShapeKind::Imported)
-            n->model = readModel(j.at("model"));
+        if (n->kind == ShapeKind::Imported) {
+            n->clay = j.value("clay", false);
+            n->model = readModel(j.at("model"), n->clay);
+        }
         if (j.contains("thread")) {
             const json& v = j.at("thread");
             ThreadSpec t;

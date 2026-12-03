@@ -39,6 +39,7 @@ add_library(tfcore STATIC
   src/core/ProjectIO.cpp
   src/core/Import.cpp
   src/core/Snapping.cpp
+  src/core/Clay.cpp
   src/core/Threads.cpp
   src/core/Shaping.cpp
   src/core/ThreeMf.cpp

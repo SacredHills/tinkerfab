@@ -41,7 +41,8 @@ struct ImportedModel {
 
 // Both centre the geometry. Throw GeometryError for flat or invalid input.
 std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
-                                                   std::vector<std::uint32_t> triangles);
+                                                   std::vector<std::uint32_t> triangles,
+                                                   bool smooth = false); // soft shading
 std::shared_ptr<const ImportedModel> makeBrepModel(const TopoDS_Shape& shape);
 
 // Throws if the node cannot be built. Cheap for imported objects.

@@ -63,6 +63,8 @@ has tried this and agrees.
 - [x] Screws, nuts and threaded holes (60 degree thread, built as triangle meshes;
       fit gap not yet verified with test prints)
 - [ ] Workplanes
+- [~] Clay sculpting (blend shapes, six brushes, mirroring; no painting, no
+      adaptive detail: "Even out" rebuilds the whole skin)
 - [~] Text shapes (single line, installed fonts); no mechanical or architectural
       shapes yet
 

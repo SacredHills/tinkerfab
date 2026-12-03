@@ -75,6 +75,7 @@ struct Viewport::Gpu {
         int faceCount = 0, edgeCount = 0;
     };
     QOpenGLShaderProgram program;
+    Buffers sculpt; // the clay under the brush, uploaded as it changes
     std::map<std::uint64_t, std::unique_ptr<Buffers>> meshes;
     QOpenGLVertexArrayObject gridVao;
     QOpenGLBuffer gridBuffer;
@@ -118,6 +119,8 @@ void Viewport::setSelection(const Document::Ids& ids)
 {
     if (ids == selection_)
         return;
+    if (sculpt_ && sculptNode_ && (ids.size() != 1 || *ids.begin() != sculptNode_->id))
+        stopSculpt();
     selection_ = ids;
     closeEditor();
     if (edgeNode_ && (ids.size() != 1 || *ids.begin() != edgeNode_->id))
@@ -135,6 +138,7 @@ void Viewport::pruneSelection()
     // Edge numbers mean nothing once the object has changed.
     if (edgeNode_ && doc_.find(edgeNode_->id) != edgeNode_)
         stopEdgePicking();
+    syncSculpt();
     Document::Ids kept;
     for (NodeId id : selection_)
         if (const auto n = doc_.find(id); n && n->visible)
@@ -772,6 +776,7 @@ void Viewport::startEdgePicking(NodeId id)
     if (lines.empty())
         throw GeometryError("This shape has no sharp edges.");
     setMeasuring(false);
+    stopSculpt();
     finishDrag(true);
     closeEditor();
     edgeNode_ = node;
@@ -847,12 +852,201 @@ void Viewport::drawEdgePicking(QPainter& p)
     }
 }
 
+void Viewport::startSculpt(NodeId id)
+{
+    const NodePtr node = doc_.find(id);
+    if (!node || !node->clay || node->locked || !node->visible)
+        throw GeometryError("Select one clay object. Use Blend into clay to make one.");
+    setMeasuring(false);
+    stopEdgePicking();
+    finishDrag(true);
+    closeEditor();
+    auto session = std::make_unique<ClaySculpt>(clayOf(*node));
+    sculpt_ = std::move(session);
+    sculptNode_ = node;
+    mirrorX_ = node->position.x;
+    sculpt_->setMirror(sculptSettings_.mirror ? std::optional(mirrorX_) : std::nullopt);
+    stroking_ = false;
+    sculptDirty_ = true;
+    brushAt_.reset();
+    hoverAxis_ = -1;
+    setCursor(Qt::CrossCursor);
+    emit sculptChanged();
+    update();
+}
+
+void Viewport::stopSculpt()
+{
+    if (!sculpt_)
+        return;
+    sculptRelease(true);
+    sculpt_.reset();
+    sculptNode_.reset();
+    brushAt_.reset();
+    setCursor(Qt::ArrowCursor);
+    emit sculptChanged();
+    update();
+}
+
+void Viewport::setSculptSettings(const SculptSettings& s)
+{
+    sculptSettings_ = s;
+    if (sculpt_)
+        sculpt_->setMirror(s.mirror ? std::optional(mirrorX_) : std::nullopt);
+    update();
+}
+
+std::optional<ClaySculpt::Hit> Viewport::sculptHit(const QPointF& screen) const
+{
+    const Ray ray = rayAt(screen);
+    return sculpt_->raycast(ray.origin, ray.dir);
+}
+
+void Viewport::sculptPress(const QPointF& screen, Qt::KeyboardModifiers keys)
+{
+    const auto hit = sculptHit(screen);
+    if (!hit)
+        return;
+    strokeBrush_ = sculptSettings_.brush;
+    if (keys & Qt::ShiftModifier)
+        strokeBrush_ = Brush::Smooth;
+    else if (keys & Qt::ControlModifier) {
+        if (strokeBrush_ == Brush::Pull)
+            strokeBrush_ = Brush::Push;
+        else if (strokeBrush_ == Brush::Push)
+            strokeBrush_ = Brush::Pull;
+    }
+    stroking_ = true;
+    strokeChanged_ = false;
+    lastDab_ = screen;
+    brushAt_ = hit;
+    if (strokeBrush_ == Brush::Grab) {
+        grabFrom_ = hit->point;
+        sculpt_->beginGrab(hit->point, sculptSettings_.radius);
+    } else {
+        sculpt_->dab(strokeBrush_, hit->point, sculptSettings_.radius, sculptSettings_.strength);
+        strokeChanged_ = sculptDirty_ = true;
+    }
+    update();
+}
+
+void Viewport::sculptMove(const QPointF& screen)
+{
+    if (!stroking_) {
+        brushAt_ = sculptHit(screen);
+    } else if (strokeBrush_ == Brush::Grab) {
+        // Drag in the plane facing the eye, through where hold was taken.
+        const Ray ray = rayAt(screen);
+        if (const auto to = planeHit(ray.origin, ray.dir, grabFrom_, eyeDirection())) {
+            sculpt_->grab(*to - grabFrom_);
+            brushAt_ = ClaySculpt::Hit{*to, brushAt_ ? brushAt_->normal : Vec3{0, 0, 1}, 0};
+            strokeChanged_ = sculptDirty_ = true;
+        }
+    } else {
+        // Touches spaced evenly along the way, however fast the mouse went.
+        const double spacing =
+            std::max(3.0, 0.25 * sculptSettings_.radius / worldPerPixel(camera_.target));
+        const QLineF path(lastDab_, screen);
+        const int steps = std::min(int(path.length() / spacing), 60);
+        for (int i = 1; i <= steps; ++i) {
+            const QPointF at = path.pointAt(double(i) / steps);
+            if (const auto hit = sculptHit(at)) {
+                sculpt_->dab(strokeBrush_, hit->point, sculptSettings_.radius,
+                             sculptSettings_.strength);
+                strokeChanged_ = sculptDirty_ = true;
+            }
+        }
+        if (steps > 0)
+            lastDab_ = screen;
+        brushAt_ = sculptHit(screen);
+    }
+    update();
+}
+
+void Viewport::sculptRelease(bool keep)
+{
+    if (!stroking_)
+        return;
+    stroking_ = false;
+    if (!strokeChanged_ || !sculptNode_)
+        return;
+    const NodeId id = sculptNode_->id;
+    if (keep) {
+        // One undo step per stroke.
+        const ClayMesh& skin = sculpt_->mesh();
+        committingStroke_ = true;
+        const Status s = doc_.edit({id}, [&](Node& n) { setClay(n, skin); });
+        committingStroke_ = false;
+        if (s) {
+            sculptNode_ = doc_.find(id);
+            return;
+        }
+        emit message(QString::fromStdString(s.message));
+    }
+    sculptNode_.reset(); // reload what the document holds
+    syncSculpt();
+}
+
+void Viewport::syncSculpt()
+{
+    if (!sculpt_ || committingStroke_)
+        return;
+    const NodeId id = sculptNode_ ? sculptNode_->id
+                      : selection_.size() == 1 ? *selection_.begin()
+                                               : 0;
+    const NodePtr node = id ? doc_.find(id) : nullptr;
+    if (node && node == sculptNode_)
+        return;
+    stroking_ = false;
+    if (!node || !node->clay || node->locked || !node->visible) {
+        sculptNode_.reset();
+        stopSculpt();
+        return;
+    }
+    sculptNode_ = node;
+    sculpt_ = std::make_unique<ClaySculpt>(clayOf(*node));
+    sculpt_->setMirror(sculptSettings_.mirror ? std::optional(mirrorX_) : std::nullopt);
+    brushAt_.reset();
+    sculptDirty_ = true;
+}
+
+void Viewport::drawBrush(QPainter& p)
+{
+    if (!brushAt_)
+        return;
+    const double r = sculptSettings_.radius;
+    auto ring = [&](Vec3 centre, Vec3 normal, const QColor& colour) {
+        const Vec3 a = normalized(cross(normal, std::abs(normal.z) < 0.9 ? Vec3{0, 0, 1}
+                                                                        : Vec3{1, 0, 0}));
+        const Vec3 b = cross(normal, a);
+        QPolygonF line;
+        for (int i = 0; i <= 48; ++i) {
+            const double t = 2 * kPi * i / 48;
+            line << project(centre + a * (r * std::cos(t)) + b * (r * std::sin(t)));
+        }
+        p.setPen(QPen(QColor(20, 22, 26, 200), 3.5));
+        p.drawPolyline(line);
+        p.setPen(QPen(colour, 1.6));
+        p.drawPolyline(line);
+    };
+    p.setBrush(Qt::NoBrush);
+    ring(brushAt_->point, brushAt_->normal, QColor(255, 255, 255));
+    if (sculptSettings_.mirror) {
+        Vec3 c = brushAt_->point, n = brushAt_->normal;
+        c.x = 2 * mirrorX_ - c.x;
+        n.x = -n.x;
+        ring(c, n, QColor(255, 170, 40));
+    }
+}
+
 void Viewport::setMeasuring(bool on)
 {
     if (on == measuring_)
         return;
-    if (on)
+    if (on) {
         stopEdgePicking();
+        stopSculpt();
+    }
     finishDrag(true);
     closeEditor();
     measuring_ = on;
@@ -1100,6 +1294,12 @@ void Viewport::mousePressEvent(QMouseEvent* e)
     closeEditor();
     if (e->button() != Qt::LeftButton || clickNavCube(pressPos_))
         return;
+    if (sculpt_) {
+        sculptPress(pressPos_, e->modifiers());
+        if (!stroking_)
+            drag_ = Drag::Orbit; // off the clay, the left button turns the view
+        return;
+    }
     if (edgeNode_) {
         if (const int edge = edgeAt(pressPos_)) {
             if (!picked_.erase(edge))
@@ -1216,6 +1416,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
         finishDrag(false);
     switch (drag_) {
     case Drag::None: {
+        if (sculpt_) {
+            sculptMove(pos);
+            return;
+        }
         if (edgeNode_) {
             hoverEdge_ = edgeAt(pos);
             update();
@@ -1283,6 +1487,11 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (stroking_ && e->button() == Qt::LeftButton) {
+        sculptRelease(true);
+        update();
+        return;
+    }
     if (drag_ == Drag::Box) {
         const QRectF box = QRectF(pressPos_, e->position()).normalized();
         if (box.width() > 3 || box.height() > 3) {
@@ -1319,6 +1528,8 @@ void Viewport::keyPressEvent(QKeyEvent* e)
     if (e->key() == Qt::Key_Escape) {
         if (drag_ != Drag::None)
             finishDrag(true);
+        else if (sculpt_)
+            stopSculpt();
         else if (edgeNode_)
             stopEdgePicking();
         else if (measuring_ && !measured_.empty()) {
@@ -1342,7 +1553,7 @@ void Viewport::keyPressEvent(QKeyEvent* e)
     case Qt::Key_Down: delta = vertical ? Vec3{0, 0, -1} : forward * -1.0; break;
     default: QOpenGLWidget::keyPressEvent(e); return;
     }
-    if (selection_.empty() || drag_ != Drag::None)
+    if (selection_.empty() || drag_ != Drag::None || sculpt_)
         return;
     const double step = (doc_.snapStep > 0 ? doc_.snapStep : 1) *
                         (e->modifiers() & Qt::ShiftModifier ? 10 : 1);
@@ -1556,7 +1767,42 @@ void Viewport::drawScene()
                           0, 0, 0, 1);
     };
 
+    if (sculpt_ && sculptDirty_) {
+        const ClayMesh& skin = sculpt_->mesh();
+        std::vector<float> data;
+        data.reserve(skin.triangles.size() * 6);
+        for (std::uint32_t i : skin.triangles) {
+            data.insert(data.end(), &skin.vertices[3 * i], &skin.vertices[3 * i] + 3);
+            data.insert(data.end(), &sculpt_->normals()[3 * i], &sculpt_->normals()[3 * i] + 3);
+        }
+        Gpu::Buffers& b = g.sculpt;
+        const bool fresh = !b.faces.isCreated();
+        if (fresh) {
+            b.faces.create();
+            b.faceBuffer.create();
+        }
+        b.faces.bind();
+        b.faceBuffer.bind();
+        b.faceBuffer.allocate(data.data(), int(data.size() * sizeof(float)));
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * int(sizeof(float)), nullptr);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * int(sizeof(float)),
+                              reinterpret_cast<void*>(3 * sizeof(float)));
+        b.faces.release();
+        b.faceCount = int(skin.triangles.size());
+        sculptDirty_ = false;
+    }
+    auto isSculpted = [&](const Node& n) { return sculpt_ && sculptNode_ && n.id == sculptNode_->id; };
+
     auto draw = [&](const Node& n, float alpha) {
+        if (isSculpted(n)) { // already in scene coordinates
+            uniforms({}, QColor::fromRgbF(n.color.r, n.color.g, n.color.b), 1);
+            g.sculpt.faces.bind();
+            glDrawArrays(GL_TRIANGLES, 0, g.sculpt.faceCount);
+            g.sculpt.faces.release();
+            return;
+        }
         Gpu::Buffers& b = buffers(n);
         const QColor color = n.hole ? QColor(150, 160, 175, int(120 * alpha))
                                     : QColor::fromRgbF(n.color.r, n.color.g, n.color.b,
@@ -1576,11 +1822,11 @@ void Viewport::drawScene()
 
     auto isOpaque = [](const Node& n) { return !n.hole && n.transparency <= 0; };
     for (const auto& n : doc_.nodes())
-        if (n->visible && isOpaque(*n))
+        if (n->visible && (isOpaque(*n) || isSculpted(*n)))
             draw(*n, 1);
     glDepthMask(GL_FALSE);
     for (const auto& n : doc_.nodes())
-        if (n->visible && !isOpaque(*n))
+        if (n->visible && !isOpaque(*n) && !isSculpted(*n))
             draw(*n, 1);
     if (ghost_)
         draw(*ghost_, 0.55f);
@@ -1590,7 +1836,7 @@ void Viewport::drawScene()
     glDisable(GL_DEPTH_TEST);
     for (NodeId id : selection_) {
         const auto n = doc_.find(id);
-        if (!n || !n->visible)
+        if (!n || !n->visible || isSculpted(*n))
             continue;
         Gpu::Buffers& b = buffers(*n);
         b.faces.bind();
@@ -1693,7 +1939,7 @@ void Viewport::drawMeasurement(QPainter& p)
 void Viewport::drawOverlay(QPainter& p)
 {
     // The measuring tool takes over from the editing handles.
-    const bool editing = !measuring_ && !edgeNode_;
+    const bool editing = !measuring_ && !edgeNode_ && !sculpt_;
     const auto list = editing ? handles() : std::vector<Handle>{};
     const auto single = singleEditable();
     const bool turning = drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate;
@@ -1781,6 +2027,8 @@ void Viewport::drawOverlay(QPainter& p)
         drawMeasurement(p);
     if (edgeNode_)
         drawEdgePicking(p);
+    if (sculpt_)
+        drawBrush(p);
     if (drag_ == Drag::Box) {
         p.setPen(QPen(kAccent, 1, Qt::DashLine));
         p.setBrush(QColor(32, 132, 255, 30));

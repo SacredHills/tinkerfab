@@ -10,6 +10,24 @@ namespace tf {
 namespace {
 
 constexpr size_t kUndoLimit = 200;
+// Every sculpting stroke keeps a whole skin, a few megabytes each.
+constexpr size_t kUndoClayLimit = 60;
+
+void trimUndo(std::vector<Document::Nodes>& undo)
+{
+    if (undo.size() > kUndoLimit)
+        undo.erase(undo.begin());
+    std::set<const ImportedModel*> skins;
+    for (size_t i = undo.size(); i-- > 0;) {
+        for (const auto& n : undo[i])
+            if (n->clay)
+                skins.insert(n->model.get());
+        if (skins.size() > kUndoClayLimit) {
+            undo.erase(undo.begin(), undo.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            return;
+        }
+    }
+}
 
 // Runs geometry work and turns failures into a Status.
 template <class F>
@@ -133,8 +151,7 @@ void Document::commit(Nodes next)
         return;
     if (!interaction_) {
         undo_.push_back(nodes_);
-        if (undo_.size() > kUndoLimit)
-            undo_.erase(undo_.begin());
+        trimUndo(undo_);
         redo_.clear();
     }
     nodes_ = std::move(next);
@@ -361,6 +378,28 @@ Status Document::commitSplit(const PendingSplit& pending, std::vector<NodeId>* u
     return {};
 }
 
+Status Document::replace(const Ids& ids, Node with, NodeId* made)
+{
+    Nodes next;
+    std::size_t found = 0;
+    for (const auto& n : nodes_) {
+        if (!ids.count(n->id)) {
+            next.push_back(n);
+            continue;
+        }
+        if (n->locked)
+            return Status::fail("Unlock the selected objects first.");
+        ++found;
+    }
+    if (found == 0 || found != ids.size())
+        return Status::fail("Select the objects first.");
+    next.push_back(withFreshIds(with));
+    if (made)
+        *made = next.back()->id;
+    commit(std::move(next));
+    return {};
+}
+
 Status Document::ungroup(NodeId id, std::vector<NodeId>* released)
 {
     const NodePtr g = find(id);
@@ -524,8 +563,7 @@ void Document::endInteraction()
     interaction_.reset();
     if (before != nodes_) {
         undo_.push_back(std::move(before));
-        if (undo_.size() > kUndoLimit)
-            undo_.erase(undo_.begin());
+        trimUndo(undo_);
         redo_.clear();
         changed();
     }

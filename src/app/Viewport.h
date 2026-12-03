@@ -1,4 +1,5 @@
 #pragma once
+#include "core/Clay.h"
 #include "core/ProjectIO.h"
 #include "core/Shaping.h"
 #include "core/Snapping.h"
@@ -93,6 +94,17 @@ public:
     const std::vector<EdgeLine>& edgeLines() const { return edgeLines_; }
     std::vector<int> pickedEdges() const { return {picked_.begin(), picked_.end()}; }
     void pickAllEdges();
+    // Brushing a clay object. Throws GeometryError if it is not one.
+    struct SculptSettings {
+        Brush brush = Brush::Pull;
+        double radius = 5, strength = 0.5;
+        bool mirror = true; // both sides, across the object's middle (X)
+    };
+    void startSculpt(NodeId id);
+    void stopSculpt();
+    bool sculpting() const { return sculpt_ != nullptr; }
+    void setSculptSettings(const SculptSettings& s);
+    const SculptSettings& sculptSettings() const { return sculptSettings_; }
     // Preview of a cut across the selection: the plane `axis` = `at`.
     void setCutPlane(std::optional<std::pair<int, double>> plane);
     // Add a library shape at the centre of the view.
@@ -119,6 +131,7 @@ signals:
     void message(const QString& text);
     void measuringChanged(bool on);
     void edgesChanged();
+    void sculptChanged();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -203,6 +216,24 @@ private:
     Bounds startBounds_;
     std::vector<Bounds> otherBounds_;
     std::vector<SnapGuide> guides_;
+
+    std::optional<ClaySculpt::Hit> sculptHit(const QPointF& screen) const;
+    void sculptPress(const QPointF& screen, Qt::KeyboardModifiers keys);
+    void sculptMove(const QPointF& screen);
+    void sculptRelease(bool keep);
+    void syncSculpt(); // follow undo and other outside changes
+    void drawBrush(QPainter& p);
+
+    std::unique_ptr<ClaySculpt> sculpt_;
+    NodePtr sculptNode_;
+    SculptSettings sculptSettings_;
+    double mirrorX_ = 0;
+    bool stroking_ = false, strokeChanged_ = false, committingStroke_ = false;
+    bool sculptDirty_ = false; // the drawn copy needs uploading
+    Brush strokeBrush_ = Brush::Pull;
+    QPointF lastDab_;
+    Vec3 grabFrom_;
+    std::optional<ClaySculpt::Hit> brushAt_;
 
     // The edge under the cursor, or 0.
     int edgeAt(const QPointF& screen) const;

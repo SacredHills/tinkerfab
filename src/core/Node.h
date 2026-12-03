@@ -53,6 +53,8 @@ struct Node {
 
     // Set for screws, nuts and threaded holes (an Imported model made from it).
     std::shared_ptr<const ThreadSpec> thread;
+    // A sculpted skin: drawn smooth, and open to the sculpting brushes.
+    bool clay = false;
 
     GroupOp op = GroupOp::Combine;
     std::vector<std::shared_ptr<const Node>> children; // in group-local coordinates

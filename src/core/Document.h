@@ -63,6 +63,8 @@ public:
     Status planSplit(const Ids& ids, int axis, double at, PendingSplit& pending) const;
     static Status buildSplit(PendingSplit& pending);
     Status commitSplit(const PendingSplit& pending, std::vector<NodeId>* upper = nullptr);
+    // Swap these objects for one new object, in a single undo step.
+    Status replace(const Ids& ids, Node with, NodeId* made = nullptr);
     Status ungroup(NodeId id, std::vector<NodeId>* released = nullptr);
     Status align(const Ids& ids, int axis, AlignMode mode);
     Status distribute(const Ids& ids, int axis);

@@ -653,6 +653,45 @@ TEST_F(Ui, SidePanelsAreFixedTabs)
     EXPECT_FALSE(view().pickingEdges());
 }
 
+TEST_F(Ui, ShapesBlendIntoClayAndStrokesSculptItOneUndoEach)
+{
+    addCube(-6, 0);
+    addCube(6, 0);
+    view().setSelection({doc().nodes()[0]->id, doc().nodes()[1]->id});
+    auto& panel = window.advanced();
+    panel.findChild<QPushButton*>("makeClay")->click();
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    ASSERT_TRUE(only()->clay);
+    const double blended = volume(worldShape(*only()));
+    EXPECT_GT(blended, 32 * 20 * 20 * 0.9);
+
+    panel.findChild<QPushButton*>("sculpt")->click();
+    ASSERT_TRUE(view().sculpting());
+    view().setView(StandardView::Top);
+    const auto size = [&] { return worldBounds(*only()).max.z; };
+    const double top = size();
+    drag(view().project({-8, 0, 20}), view().project({-4, 0, 20}));
+    EXPECT_GT(size(), top + 0.2);
+    EXPECT_TRUE(only()->model->watertight);
+    EXPECT_TRUE(view().sculpting()) << "a stroke does not end sculpting";
+
+    window.action("undo")->trigger();
+    EXPECT_NEAR(size(), top, 1e-3);
+    EXPECT_TRUE(view().sculpting()) << "undo keeps sculpting";
+    window.action("redo")->trigger();
+    EXPECT_GT(size(), top + 0.2);
+
+    panel.findChild<QPushButton*>("evenOut")->click();
+    EXPECT_TRUE(view().sculpting());
+    panel.findChild<QPushButton*>("sculpt")->click();
+    EXPECT_FALSE(view().sculpting());
+
+    window.action("undo")->trigger(); // even out
+    window.action("undo")->trigger(); // the stroke
+    window.action("undo")->trigger(); // the blend
+    EXPECT_EQ(doc().nodes().size(), 2u);
+}
+
 TEST_F(Ui, UndoDuringADragStopsTheDrag)
 {
     addCube();
