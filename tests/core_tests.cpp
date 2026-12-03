@@ -784,9 +784,9 @@ TEST(Split, PiecesAddUpAndStayWhereTheyWere)
     TempDir dir;
     Document doc;
     const NodeId box = doc.add(shape("box", {10, 0, 6}, {40, 20, 12}));
-    const NodeId far = doc.add(shape("cube", {100, 0, 10}, {20, 20, 20}));
+    const NodeId distant = doc.add(shape("cube", {100, 0, 10}, {20, 20, 20}));
     std::vector<NodeId> upper;
-    const Status s = doc.split({box, far}, 0, 0.0, &upper);
+    const Status s = doc.split({box, distant}, 0, 0.0, &upper);
     ASSERT_TRUE(s) << s.message;
     ASSERT_EQ(doc.nodes().size(), 3u); // the far cube is untouched
     ASSERT_EQ(upper.size(), 1u);
