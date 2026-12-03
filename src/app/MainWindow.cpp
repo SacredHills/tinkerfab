@@ -5,6 +5,7 @@
 #include "app/AdvancedPanel.h"
 #include "app/PropertiesPanel.h"
 #include "app/SketchDialog.h"
+#include "app/SculptPanel.h"
 #include "app/ShapeLibrary.h"
 
 #include <QApplication>
@@ -65,6 +66,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     properties_ = new PropertiesPanel(doc_, *viewport_);
     advanced_ = new AdvancedPanel(doc_, *viewport_);
     tree_ = new ObjectTree(doc_, *viewport_);
+    sculpt_ = new SculptPanel(doc_, *viewport_);
     // The panels are fixed in place: they cannot be dragged, floated or closed.
     auto dock = [this](const QString& title, const char* name, QWidget* w, Qt::DockWidgetArea area) {
         auto* d = new QDockWidget(title, this);
@@ -74,18 +76,25 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
         addDockWidget(area, d);
         return d;
     };
-    library_->setFixedWidth(215);
-    dock("Shapes", "shapes", library_, Qt::LeftDockWidgetArea);
-    tabs_ = new QTabWidget;
-    tabs_->setObjectName("sideTabs");
-    tabs_->setDocumentMode(true);
-    tabs_->tabBar()->setExpanding(true);
-    tabs_->setFixedWidth(290);
+    // Each side is a set of tabs, which serve as its heading.
+    auto tabbed = [](const char* name, int width) {
+        auto* t = new QTabWidget;
+        t->setObjectName(name);
+        t->setDocumentMode(true);
+        t->tabBar()->setExpanding(true);
+        t->setFixedWidth(width);
+        return t;
+    };
+    auto* left = tabbed("leftTabs", 230);
+    left->addTab(library_, "Shapes");
+    left->addTab(sculpt_, "Sculpt");
+    dock("Shapes and sculpting", "shapes", left, Qt::LeftDockWidgetArea)
+        ->setTitleBarWidget(new QWidget);
+    tabs_ = tabbed("sideTabs", 290);
     tabs_->addTab(properties_, "Properties");
     tabs_->addTab(advanced_, "Advanced");
     tabs_->addTab(tree_, "Objects");
     tabs_->setTabVisible(tabs_->indexOf(tree_), false); // View menu shows it
-    // The tabs are the heading, so the panel needs no title bar of its own.
     dock("Side panel", "side", tabs_, Qt::RightDockWidgetArea)->setTitleBarWidget(new QWidget);
     connect(advanced_, &AdvancedPanel::sketchRequested, this, &MainWindow::sketch);
 
@@ -127,6 +136,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
         doc_.units = Units(i);
         properties_->refresh();
         advanced_->refresh();
+        sculpt_->refresh();
         viewport_->update();
     });
     connect(snapBox_, &QComboBox::activated, this,
@@ -137,6 +147,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     connect(viewport_, &Viewport::selectionChanged, this, [this] {
         properties_->refresh();
         advanced_->refresh();
+        sculpt_->refresh();
         tree_->syncSelection();
         updateActions();
     });
@@ -392,6 +403,7 @@ void MainWindow::documentChanged()
     properties_->refresh();
     if (!doc_.inInteraction())
         advanced_->refresh();
+        sculpt_->refresh();
     if (!doc_.inInteraction())
         tree_->refresh();
     {

@@ -4,6 +4,7 @@
 #include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
 #include "app/AdvancedPanel.h"
+#include "app/SculptPanel.h"
 #include "app/PropertiesPanel.h"
 #include "app/SketchDialog.h"
 #include "app/ShapeLibrary.h"
@@ -658,7 +659,10 @@ TEST_F(Ui, ShapesBlendIntoClayAndStrokesSculptItOneUndoEach)
     addCube(-6, 0);
     addCube(6, 0);
     view().setSelection({doc().nodes()[0]->id, doc().nodes()[1]->id});
-    auto& panel = window.advanced();
+    auto& panel = window.sculptPanel();
+    auto* left = window.findChild<QTabWidget*>("leftTabs");
+    ASSERT_EQ(left->tabText(1), "Sculpt");
+    left->setCurrentIndex(1);
     panel.findChild<QPushButton*>("makeClay")->click();
     ASSERT_EQ(doc().nodes().size(), 1u);
     ASSERT_TRUE(only()->clay);

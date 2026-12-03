@@ -16,7 +16,7 @@ export. Windows installer and portable zip built by CI.
   above the ground is set with the up arrow or "Z (bottom)".
 - Advanced tab: round or bevel chosen edges, hollow out, row/grid and circle
   patterns, screws, nuts and threaded holes, and sketches that extrude or spin.
-- Clay sculpting: blend shapes into one skin, then pull, push, puff, smooth,
+- Clay sculpting (its own tab beside Shapes): blend shapes into one skin, then pull, push, puff, smooth,
   flatten and grab, with left/right mirroring.
 - Side panels are fixed in place, with Properties and Advanced as tabs.
 - Split tool: cut objects with a flat plane, with a preview.

@@ -18,6 +18,7 @@ namespace tf {
 class AdvancedPanel;
 class ObjectTree;
 class PropertiesPanel;
+class SculptPanel;
 class ShapeLibrary;
 
 class MainWindow : public QMainWindow {
@@ -31,6 +32,7 @@ public:
     Viewport& viewport() { return *viewport_; }
     PropertiesPanel& properties() { return *properties_; }
     AdvancedPanel& advanced() { return *advanced_; }
+    SculptPanel& sculptPanel() { return *sculpt_; }
     // Open the drawing window and add what is drawn.
     void sketch();
     ObjectTree& objectTree() { return *tree_; }
@@ -90,6 +92,7 @@ private:
     PropertiesPanel* properties_;
     AdvancedPanel* advanced_;
     ShapeLibrary* library_;
+    SculptPanel* sculpt_;
     ObjectTree* tree_;
     QTabWidget* tabs_;
     QComboBox* unitsBox_;

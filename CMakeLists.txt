@@ -55,6 +55,7 @@ target_link_libraries(tfcore
 add_library(tfapp STATIC
   src/app/Viewport.cpp
   src/app/AdvancedPanel.cpp
+  src/app/SculptPanel.cpp
   src/app/SketchDialog.cpp
   src/app/MainWindow.cpp
   src/app/ShapeLibrary.cpp
