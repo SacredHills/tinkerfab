@@ -17,7 +17,7 @@ jobs:
           sudo apt-get install -y ninja-build qt6-base-dev libqt6opengl6-dev \
             libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
             libocct-data-exchange-dev libtbb-dev libgtest-dev libspdlog-dev \
-            nlohmann-json3-dev xvfb libgl1-mesa-dri
+            nlohmann-json3-dev libpugixml-dev zlib1g-dev xvfb libgl1-mesa-dri
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - name: Test (virtual display, software OpenGL)
@@ -26,6 +26,7 @@ jobs:
           ctest --test-dir build --output-on-failure
 
   desktop:
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -39,14 +40,12 @@ jobs:
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
+          # The conda libraries use conda's libc++, so macOS builds with the matching
+          # compiler. With Apple's, passing a stream to OCCT crashes.
+          create-args: ${{ runner.os == 'macOS' && 'cxx-compiler' || '' }}
           cache-environment: true
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-      # The conda libraries use conda's libc++, so the app has to be built with the
-      # matching compiler. With Apple's, passing a stream to OCCT crashes.
-      - if: runner.os == 'macOS'
-        run: micromamba install -y -n tinkerfab -c conda-forge cxx-compiler
-        shell: bash -el {0}
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build

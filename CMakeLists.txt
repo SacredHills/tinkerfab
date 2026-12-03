@@ -13,6 +13,8 @@ option(TINKERFAB_BUILD_TESTS "Build automated tests" ON)
 find_package(OpenCASCADE REQUIRED)
 find_package(nlohmann_json 3.10 REQUIRED)
 find_package(spdlog REQUIRED)
+find_package(pugixml REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
 if(MSVC)
@@ -37,6 +39,7 @@ add_library(tfcore STATIC
   src/core/ProjectIO.cpp
   src/core/Import.cpp
   src/core/Snapping.cpp
+  src/core/ThreeMf.cpp
 )
 target_include_directories(tfcore PUBLIC src)
 target_include_directories(tfcore SYSTEM PRIVATE third_party/nanosvg)
@@ -44,7 +47,7 @@ target_include_directories(tfcore SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
 target_link_libraries(tfcore
   PUBLIC TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo
          TKPrim TKBO TKBool TKFillet TKMesh TKShHealing ${OCCT_EXCHANGE}
-  PRIVATE nlohmann_json::nlohmann_json)
+  PRIVATE nlohmann_json::nlohmann_json pugixml::pugixml ZLIB::ZLIB)
 
 add_library(tfapp STATIC
   src/app/Viewport.cpp

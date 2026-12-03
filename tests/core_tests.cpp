@@ -1,6 +1,7 @@
 #include "core/Import.h"
 #include "core/ProjectIO.h"
 #include "core/Snapping.h"
+#include "core/ThreeMf.h"
 
 #include <STEPControl_Reader.hxx>
 #include <gtest/gtest.h>
@@ -676,4 +677,75 @@ TEST(Snapping, AlignmentPicksTheNearestEdgeOrCentreWithinReach)
     EXPECT_NEAR(snap->shift, -0.6, 1e-9);
     EXPECT_NEAR(snap->value, 10, 1e-9);
     EXPECT_FALSE(alignSnap(moving, {still}, 0, 0.5));
+}
+
+TEST(ThreeMf, ExportAndImportKeepObjectsPlacesAndShapes)
+{
+    TempDir dir;
+    Node ball = shape("sphere", {40, 5, 10}, {20, 20, 20});
+    ball.name = "Ball <&>";
+    Node hole = shape("cube", {}, {5, 5, 5});
+    hole.hole = true;
+    export3mf({std::make_shared<Node>(shape("box", {-10, 0, 6}, {30, 20, 12})),
+               std::make_shared<Node>(ball), std::make_shared<Node>(hole)},
+              dir.path / "two.3mf");
+    const ImportResult r = importFile(dir.path / "two.3mf");
+    ASSERT_EQ(r.others.size(), 1u);
+    const Node &box = r.node, &sphere = r.others[0];
+    EXPECT_EQ(sphere.name, "Ball <&>");
+    EXPECT_VEC_NEAR(box.size, (Vec3{30, 20, 12}), 1e-3);
+    EXPECT_VEC_NEAR(sphere.position - box.position, (Vec3{50, 5, 4}), 0.05);
+    EXPECT_NEAR(std::min(worldBounds(box).min.z, worldBounds(sphere).min.z), 0, 1e-3);
+    EXPECT_TRUE(box.model->watertight);
+    EXPECT_TRUE(sphere.model->watertight);
+    EXPECT_NEAR(nodeVolume(box), 30 * 20 * 12, 0.5);
+
+    // An imported mesh can be exported again, mirrored, without turning inside out.
+    Node mirrored = box;
+    mirrored.scale.x = -1;
+    export3mf({std::make_shared<Node>(mirrored)}, dir.path / "again.3mf");
+    EXPECT_NEAR(nodeVolume(importFile(dir.path / "again.3mf").node), 30 * 20 * 12, 0.5);
+}
+
+// Slicers such as Bambu Studio keep each object in its own file inside the package.
+TEST(ThreeMf, ComponentsInOtherFilesUnitsAndTransforms)
+{
+    TempDir dir;
+    const std::string part =
+        "<model unit='inch'><resources><object id='1' type='model'><mesh><vertices>"
+        "<vertex x='0' y='0' z='0'/><vertex x='1' y='0' z='0'/><vertex x='0' y='1' z='0'/>"
+        "<vertex x='0' y='0' z='1'/></vertices><triangles>"
+        "<triangle v1='0' v2='2' v3='1'/><triangle v1='0' v2='1' v3='3'/>"
+        "<triangle v1='0' v2='3' v3='2'/><triangle v1='1' v2='2' v3='3'/>"
+        "</triangles></mesh></object></resources></model>";
+    const std::string root =
+        "<model unit='inch' xmlns:p='x'><resources><object id='5'><components>"
+        "<component p:path='/3D/Objects/part.model' objectid='1' "
+        "transform='2 0 0 0 1 0 0 0 1 0 0 0'/></components></object></resources>"
+        "<build><item objectid='5' transform='0 1 0 -1 0 0 0 0 1 0 0 0'/></build></model>";
+    writeText(dir.path / "p.3mf", writeZip({{"3D/3dmodel.model", root},
+                                           {"3D/Objects/part.model", part}}));
+    const Node n = importFile(dir.path / "p.3mf").node;
+    // Stretched twice in X, then turned a quarter: the long side ends up along Y.
+    EXPECT_VEC_NEAR(n.size, (Vec3{25.4, 50.8, 25.4}), 1e-3);
+    EXPECT_NEAR(nodeVolume(n), 25.4 * 50.8 * 25.4 / 6, 0.1);
+}
+
+TEST(ThreeMf, BadPackagesAreRefused)
+{
+    TempDir dir;
+    const std::string loop =
+        "<model><resources><object id='1'><components><component objectid='1'/>"
+        "</components></object></resources><build><item objectid='1'/></build></model>";
+    const std::string bad[] = {"not a zip", writeZip({{"readme.model", "x"}}),
+                               writeZip({{"3D/3dmodel.model", "<model><build/></model>"}}),
+                               writeZip({{"3D/3dmodel.model", loop}})};
+    for (const std::string& data : bad) {
+        writeText(dir.path / "b.3mf", data);
+        EXPECT_THROW(importFile(dir.path / "b.3mf"), GeometryError);
+    }
+    std::string cut = writeZip({{"3D/3dmodel.model", loop}});
+    cut.erase(10, 20);
+    writeText(dir.path / "b.3mf", cut);
+    EXPECT_THROW(importFile(dir.path / "b.3mf"), GeometryError);
 }

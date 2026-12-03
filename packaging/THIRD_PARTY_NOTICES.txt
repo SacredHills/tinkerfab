@@ -5,6 +5,8 @@ Open CASCADE Technology   LGPL-2.1 with Open CASCADE exception
                                        https://github.com/Open-Cascade-SAS/OCCT
 spdlog, fmt               MIT
 nlohmann/json             MIT
+pugixml                   MIT          https://github.com/zeux/pugixml
+zlib                      zlib         https://zlib.net/
 NanoSVG                   zlib         https://github.com/memononen/nanosvg
 
 Qt and Open CASCADE are shipped as separate DLLs. You may replace them with your

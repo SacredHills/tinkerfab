@@ -20,6 +20,7 @@
 #include <QTimer>
 #include <QUrl>
 #include "core/Import.h"
+#include "core/ThreeMf.h"
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
@@ -153,9 +154,9 @@ void MainWindow::createActions()
     auto* openAction = make("open", "Open project…", "open", K::Open, [this] { openDialog(); });
     auto* saveAction = make("save", "Save", "save", K::Save, [this] { save(); });
     auto* saveAsAction = make("saveAs", "Save as…", nullptr, K::SaveAs, [this] { saveAs(); });
-    auto* importAction = make("import", "Import STL / SVG…", "import", K("Ctrl+I"),
+    auto* importAction = make("import", "Import STL / 3MF / SVG…", "import", K("Ctrl+I"),
                               [this] { importDialog(); });
-    auto* exportAction = make("export", "Export STL / STEP…", "export", K("Ctrl+E"),
+    auto* exportAction = make("export", "Export STL / 3MF / STEP…", "export", K("Ctrl+E"),
                               [this] { exportDialog(false); });
     auto* exportSelected = make("exportSelection", "Export selection…", nullptr, K("Ctrl+Shift+E"),
                                 [this] { exportDialog(true); });
@@ -308,7 +309,7 @@ void MainWindow::createActions()
             "or click the arrow and type the degrees\n\n"
             "Measure: press M or the ruler button, then click two points. Esc finishes.\n"
             "Dragged objects line up with others (hold Alt to stop that).\n\n"
-            "Import: File menu, the toolbar, or drop an STL, OBJ, STEP or SVG file on the window\n\n"
+            "Import: File menu, the toolbar, or drop an STL, OBJ, 3MF, STEP or SVG file on the window\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
 
@@ -517,7 +518,7 @@ void MainWindow::importDialog()
 {
     importPaths(QFileDialog::getOpenFileNames(
         this, "Import", {},
-        "Models and drawings (*.stl *.obj *.step *.stp *.svg);;All files (*)"));
+        "Models and drawings (*.stl *.obj *.3mf *.step *.stp *.svg);;All files (*)"));
 }
 
 void MainWindow::importPaths(const QStringList& paths)
@@ -546,15 +547,35 @@ bool MainWindow::importModel(const QString& path, double unitMm)
     QApplication::setOverrideCursor(Qt::WaitCursor);
     try {
         ImportResult result = importFile(toPath(path), {unitMm, 3.0});
+        const Node original = result.node;
         Node& n = result.node;
         // Arrive in the middle of what is on screen.
         const double step = doc_.snapStep > 0 ? doc_.snapStep : 1;
         n.position.x = std::round(viewport_->camera().target.x / step) * step;
         n.position.y = std::round(viewport_->camera().target.y / step) * step;
-        const Vec3 size = n.size;
-        const NodeId id = doc_.add(n);
+        // All the file's objects arrive together, as one undo step.
+        Document::Ids added;
+        Vec3 size = n.size;
+        if (result.others.empty()) {
+            added.insert(doc_.add(n));
+        } else {
+            const Vec3 at{std::round(viewport_->camera().target.x / step) * step,
+                          std::round(viewport_->camera().target.y / step) * step, 0};
+            Document::Nodes nodes;
+            Bounds all;
+            result.others.insert(result.others.begin(), original);
+            for (const Node& part : result.others) {
+                nodes.push_back(std::make_shared<Node>(part));
+                const Bounds b = worldBounds(part);
+                all.add(b.min);
+                all.add(b.max);
+            }
+            for (NodeId id : doc_.paste(nodes, at))
+                added.insert(id);
+            size = all.size();
+        }
         QApplication::restoreOverrideCursor();
-        viewport_->setSelection({id});
+        viewport_->setSelection(added);
         viewport_->frame(true);
         const double per = millimetersPer(doc_.units);
         QString text = QString::fromUtf8("Imported %1: %2 \u00d7 %3 \u00d7 %4 %5")
@@ -612,18 +633,23 @@ void MainWindow::exportDialog(bool selectionOnly)
         holes |= n->hole && n->visible;
     }
     const QString binary = "STL for 3D printing (*.stl)", ascii = "STL as text (*.stl)",
-                  step = "STEP for CAD programs (*.step *.stp)";
+                  step = "STEP for CAD programs (*.step *.stp)",
+                  threeMf = "3MF for 3D printing, with colours (*.3mf)";
     QString filter = binary;
     QString path = QFileDialog::getSaveFileName(this, "Export", {},
-                                                binary + ";;" + ascii + ";;" + step, &filter);
+                                                binary + ";;" + threeMf + ";;" + ascii + ";;" + step,
+                                                &filter);
     if (path.isEmpty())
         return;
     const bool isStep = filter == step;
+    const bool is3mf = filter == threeMf;
     if (QFileInfo(path).suffix().isEmpty())
-        path += isStep ? ".step" : ".stl";
+        path += isStep ? ".step" : is3mf ? ".3mf" : ".stl";
     QApplication::setOverrideCursor(Qt::WaitCursor);
     try {
-        if (isStep)
+        if (is3mf)
+            export3mf(nodes, toPath(path));
+        else if (isStep)
             exportStep(nodes, toPath(path));
         else
             exportStl(nodes, toPath(path), filter == ascii);

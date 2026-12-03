@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/TextShape.h"
 #include "core/Import.h"
+#include "core/ThreeMf.h"
 #include "app/Theme.h"
 
 #include <QApplication>
@@ -41,6 +42,8 @@ int main(int argc, char** argv)
             tf::exportStep(probe.document().nodes(), out / "smoke.step");
             probe.document().add(tf::importFile(out / "smoke.stl").node);
             probe.document().add(tf::importFile(out / "smoke.step").node);
+            tf::export3mf(probe.document().nodes(), out / "smoke.3mf");
+            probe.document().add(tf::importFile(out / "smoke.3mf").node);
             probe.document().markSaved();
             return 0;
         } catch (const std::exception& e) {

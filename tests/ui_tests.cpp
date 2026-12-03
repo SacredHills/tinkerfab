@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/TextShape.h"
 #include "core/ProjectIO.h"
+#include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
 #include "app/PropertiesPanel.h"
 #include "app/ShapeLibrary.h"
@@ -343,6 +344,22 @@ TEST_F(Ui, DraggedObjectsLineUpWithOthersUnlessAltIsHeld)
     view().setSelection({b->id});
     drag(from, to, Qt::AltModifier);
     EXPECT_NEAR(doc().find(b->id)->position.x, 21, 1e-6) << "grid only";
+}
+
+TEST_F(Ui, ImportingSeveralObjectsKeepsTheirLayoutAsOneUndoStep)
+{
+    QTemporaryDir dir;
+    Node a = makeShape("cube"), b = makeShape("cube");
+    b.position.x = 50;
+    const QString path = dir.filePath("pair.3mf");
+    export3mf({std::make_shared<Node>(a), std::make_shared<Node>(b)},
+              path.toStdString());
+    ASSERT_TRUE(window.importModel(path));
+    ASSERT_EQ(doc().nodes().size(), 2u);
+    EXPECT_EQ(view().selection().size(), 2u);
+    EXPECT_NEAR(doc().nodes()[1]->position.x - doc().nodes()[0]->position.x, 50, 1e-3);
+    window.action("undo")->trigger();
+    EXPECT_TRUE(doc().nodes().empty());
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

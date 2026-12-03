@@ -15,6 +15,8 @@ struct ImportOptions {
 struct ImportResult {
     Node node;        // resting on the ground, centred on the origin
     std::string note; // anything the person should know; may be empty
+    // 3MF files can hold several objects: the rest, placed relative to `node`.
+    std::vector<Node> others;
 };
 
 // A closed outline of cubic beziers: a start point, then three points per curve.
@@ -25,7 +27,7 @@ using Outline = std::vector<std::array<double, 2>>;
 std::shared_ptr<const ImportedModel> makeExtrudedModel(
     const std::vector<std::vector<Outline>>& groups, double thickness);
 
-// STL, OBJ, STEP or SVG, chosen by extension. Throws GeometryError.
+// STL, OBJ, 3MF, STEP or SVG, chosen by extension. Throws GeometryError.
 ImportResult importFile(const std::filesystem::path& path, const ImportOptions& options = {});
 
 // Whether this kind of file needs ImportOptions::unitMm.

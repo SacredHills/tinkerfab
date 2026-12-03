@@ -10,3 +10,5 @@ dependencies:
   - gtest
   - spdlog
   - nlohmann_json
+  - pugixml
+  - zlib

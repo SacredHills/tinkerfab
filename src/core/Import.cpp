@@ -1,4 +1,5 @@
 #include "core/Import.h"
+#include "core/ThreeMf.h"
 
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -431,6 +432,53 @@ bool importNeedsUnits(const std::filesystem::path& path)
     return extension(path) == ".stl" || extension(path) == ".obj";
 }
 
+namespace {
+
+Node importedNode(const std::string& name, std::shared_ptr<const ImportedModel> model)
+{
+    Node n;
+    n.kind = ShapeKind::Imported;
+    n.name = name;
+    n.size = model->size;
+    n.position = {0, 0, model->size.z / 2};
+    n.color = {0.55f, 0.62f, 0.72f};
+    n.model = std::move(model);
+    return n;
+}
+
+// Every object on a 3MF build plate, keeping their arrangement, centred on the
+// origin and resting on the ground.
+ImportResult import3mf(const std::string& data, const std::string& name)
+{
+    std::vector<Node> nodes;
+    Bounds all;
+    int broken = 0;
+    for (MeshData& mesh : read3mf(data)) {
+        // makeMeshModel centres the mesh, so note where it was first.
+        Bounds b;
+        for (std::uint32_t i : mesh.triangles)
+            b.add(Vec3{mesh.vertices[3 * i], mesh.vertices[3 * i + 1], mesh.vertices[3 * i + 2]});
+        auto model = makeMeshModel(std::move(mesh.vertices), std::move(mesh.triangles));
+        broken += !model->watertight;
+        Node n = importedNode(mesh.name.empty() ? name : mesh.name, std::move(model));
+        n.position = (b.min + b.max) * 0.5;
+        all.add(b.min);
+        all.add(b.max);
+        nodes.push_back(std::move(n));
+    }
+    const Vec3 origin{all.center().x, all.center().y, all.min.z};
+    for (Node& n : nodes)
+        n.position = n.position - origin;
+    ImportResult result;
+    result.node = nodes.front();
+    result.others.assign(nodes.begin() + 1, nodes.end());
+    if (broken)
+        result.note = "Some meshes have gaps and cannot be combined with holes. ";
+    return result;
+}
+
+} // namespace
+
 ImportResult importFile(const std::filesystem::path& path, const ImportOptions& options)
 {
     const std::string type = extension(path);
@@ -453,25 +501,22 @@ ImportResult importFile(const std::filesystem::path& path, const ImportOptions& 
             else if (model->triangles.size() / 3 > kMaxBooleanTriangles)
                 result.note = "This mesh is very detailed: you can move, resize and export it, "
                               "but not combine it with holes. ";
+        } else if (type == ".3mf") {
+            const auto stem = path.stem().u8string();
+            return import3mf(readFile(path), {stem.begin(), stem.end()});
         } else if (type == ".step" || type == ".stp") {
             model = readStep(path);
         } else if (type == ".svg") {
             model = readSvg(readFile(path), options.svgThickness, result.note);
         } else {
-            throw GeometryError("TinkerFab can import STL, OBJ, STEP and SVG files.");
+            throw GeometryError("TinkerFab can import STL, OBJ, 3MF, STEP and SVG files.");
         }
     } catch (const Standard_Failure&) {
         throw GeometryError("The geometry kernel could not read this file.");
     }
 
-    Node& n = result.node;
-    n.kind = ShapeKind::Imported;
-    const auto name = path.stem().u8string();
-    n.name.assign(name.begin(), name.end());
-    n.size = model->size;
-    n.position = {0, 0, model->size.z / 2};
-    n.color = {0.55f, 0.62f, 0.72f};
-    n.model = std::move(model);
+    const auto stem = path.stem().u8string();
+    result.node = importedNode({stem.begin(), stem.end()}, std::move(model));
     return result;
 }
 
