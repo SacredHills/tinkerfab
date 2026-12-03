@@ -21,6 +21,9 @@ namespace {
 
 constexpr double kFov = 35.0;
 constexpr double kHandleRadius = 9.0;
+constexpr double kRotateRadius = 15.0; // curved arrows are bigger targets
+const QColor kAxisColors[3] = {{235, 85, 85}, {80, 195, 100}, {80, 145, 250}};
+const char* const kTurnNames[3] = {"Tip front/back", "Tip left/right", "Turn"};
 const QColor kAccent(32, 132, 255);
 
 QVector3D qv(const Vec3& v) { return {float(v.x), float(v.y), float(v.z)}; }
@@ -292,7 +295,7 @@ std::vector<Handle> Viewport::handles() const
     const Vec3 c = all.center();
     const double px = worldPerPixel(c);
     auto add = [&](HandleType type, const Vec3& at, int sx = 0, int sy = 0, int axis = 2) {
-        out.push_back({type, sx, sy, axis, project(at)});
+        out.push_back({type, sx, sy, axis, project(at), false, 0});
     };
     // An arrow pointing at the camera cannot be dragged, and would sit on top
     // of the object and swallow clicks meant for it.
@@ -315,15 +318,6 @@ std::vector<Handle> Viewport::handles() const
                 }
         if (usable(r.column(2)))
             add(HandleType::Height, at(0, 0, 1));
-
-        // Rotation knobs sit on rings around the object, on the camera's side.
-        const double radius = length(half) + 32 * px;
-        const Vec3 toEye = eyeDirection();
-        const double yaw = (camera_.yaw + 40) * kPi / 180, k = std::sqrt(0.5) * radius;
-        add(HandleType::Rotate,
-            n->position + Vec3{std::cos(yaw) * radius, std::sin(yaw) * radius, 0}, 0, 0, 2);
-        add(HandleType::Rotate, n->position + Vec3{0, toEye.y < 0 ? -k : k, k}, 0, 0, 0);
-        add(HandleType::Rotate, n->position + Vec3{toEye.x < 0 ? -k : k, 0, k}, 0, 0, 1);
     }
     if (usable({0, 0, 1}))
         add(HandleType::Lift, {c.x, c.y, all.max.z + 26 * px});
@@ -335,15 +329,145 @@ std::vector<Handle> Viewport::handles() const
         add(HandleType::MoveY,
             {c.x, view.y < 0 ? all.min.y - 34 * px : all.max.y + 34 * px, all.min.z});
 
-    for (Handle& knob : out) {
-        if (knob.type != HandleType::Rotate)
-            continue;
-        for (int attempt = 0; attempt < 4; ++attempt)
-            for (const Handle& other : out)
-                if (&other != &knob && QLineF(other.screen, knob.screen).length() < 22)
-                    knob.screen.rx() += 24;
+    if (const auto n = singleEditable()) {
+        const double radius = ringRadius(*n);
+        const double sx = view.x < 0 ? -1 : 1, sy = view.y < 0 ? -1 : 1;
+        const double k = std::sqrt(0.5);
+        // Preferred spot on each ring (basis: the two axes after `axis`).
+        const double preferred[3] = {std::atan2(k, sy * k), std::atan2(sx * k, k),
+                                     std::atan2(sy, sx)};
+        for (int axis : {2, 0, 1}) {
+            Vec3 d;
+            d[axis] = 1;
+            if (std::abs(dot(d, view)) < 0.12)
+                continue; // edge-on: a flat line that cannot be read or turned
+            // Slide along the ring until clear of the other handles.
+            Handle h{HandleType::Rotate, 0, 0, axis, {}, false, preferred[axis]};
+            for (double offset : {0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4}) {
+                const double angle = preferred[axis] + offset;
+                const QPointF at = project(ringPoint(*n, axis, angle, radius));
+                const bool clear = std::all_of(out.begin(), out.end(), [&](const Handle& o) {
+                    return QLineF(o.screen, at).length() > 30;
+                });
+                if (clear || offset == 0.0) {
+                    h.ringAngle = angle;
+                    h.screen = at;
+                }
+                if (clear)
+                    break;
+            }
+            out.push_back(h);
+        }
     }
     return out;
+}
+
+// ---- rotation rings -------------------------------------------------------
+
+double Viewport::ringRadius(const Node& node) const
+{
+    return length(dimensions(node) * 0.5) + 34 * worldPerPixel(node.position);
+}
+
+Vec3 Viewport::ringPoint(const Node& node, int axis, double angle, double radius) const
+{
+    Vec3 offset;
+    offset[(axis + 1) % 3] = std::cos(angle) * radius;
+    offset[(axis + 2) % 3] = std::sin(angle) * radius;
+    return node.position + offset;
+}
+
+std::optional<std::pair<double, double>> Viewport::ringHit(const Node& node, int axis,
+                                                           const QPointF& screen) const
+{
+    const Ray ray = rayAt(screen);
+    Vec3 normal;
+    normal[axis] = 1;
+    const double denom = dot(ray.dir, normal);
+    if (std::abs(denom) < 0.2)
+        return std::nullopt; // too edge-on to hit reliably
+    const Vec3 rel = ray.origin + ray.dir * (dot(node.position - ray.origin, normal) / denom) -
+                     node.position;
+    const double u = rel[(axis + 1) % 3], v = rel[(axis + 2) % 3];
+    return std::make_pair(std::atan2(v, u), std::hypot(u, v) / ringRadius(node));
+}
+
+namespace {
+void drawArrowHead(QPainter& p, const QPointF& tip, const QPointF& from)
+{
+    QPointF d = tip - from;
+    const double len = std::hypot(d.x(), d.y());
+    if (len < 0.5)
+        return;
+    d /= len;
+    const QPointF side(-d.y(), d.x());
+    p.drawPolygon(QPolygonF{tip + d * 8, tip + side * 5.5, tip - side * 5.5});
+}
+} // namespace
+
+void Viewport::drawRotation(QPainter& p, const std::vector<Handle>& list)
+{
+    const bool dragging = drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate;
+    const auto node = dragging ? startNode_ : singleEditable();
+    if (!node)
+        return;
+    const double radius = ringRadius(*node);
+    const int shown = dragging ? activeHandle_.axis : hoverAxis_;
+
+    // The dial for the arrow being hovered or dragged.
+    if (shown >= 0) {
+        const QColor color = kAxisColors[shown];
+        auto at = [&](double angle, double scale) {
+            return project(ringPoint(*node, shown, angle, radius * scale));
+        };
+        QPolygonF ring;
+        for (int i = 0; i <= 96; ++i)
+            ring << at(i * kPi / 48, 1);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(color.red(), color.green(), color.blue(), 28));
+        p.drawPolygon(ring);
+        if (dragging && draggedDegrees_ != 0) {
+            QPolygonF wedge{project(node->position)};
+            const int steps = std::max(2, int(std::abs(draggedDegrees_) / 4));
+            for (int i = 0; i <= steps; ++i)
+                wedge << at(dragStartAngle_ + draggedDegrees_ * kPi / 180 * i / steps, 1);
+            p.setBrush(QColor(color.red(), color.green(), color.blue(), 100));
+            p.drawPolygon(wedge);
+        }
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(color, 2));
+        p.drawPolyline(ring);
+        const double zero = dragging ? dragStartAngle_ : 0;
+        for (int degrees = 0; degrees < 360; degrees += 15) {
+            const double a = zero + degrees * kPi / 180;
+            const double inner = degrees % 90 == 0 ? 0.84 : degrees % 45 == 0 ? 0.89 : 0.94;
+            p.setPen(QPen(color, degrees % 45 == 0 ? 2 : 1));
+            p.drawLine(at(a, inner), at(a, 1));
+        }
+    }
+
+    // Curved double-headed arrows, lying in the plane they turn.
+    for (const Handle& h : list) {
+        if (h.type != HandleType::Rotate || (dragging && h.axis != activeHandle_.axis))
+            continue;
+        const bool hot = h.axis == shown;
+        const double half = 22 * worldPerPixel(node->position) / radius;
+        QPolygonF arc;
+        for (int i = -8; i <= 8; ++i)
+            arc << project(ringPoint(*node, h.axis, h.ringAngle + half * i / 8, radius));
+        if (std::abs(QLineF(arc.first(), arc.last()).length()) < 6)
+            continue;
+        const QColor color = hot ? kAxisColors[h.axis].lighter(135) : kAxisColors[h.axis];
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(20, 22, 26, 180), hot ? 8 : 6.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawPolyline(arc);
+        p.setPen(QPen(color, hot ? 5 : 3.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawPolyline(arc);
+        p.setBrush(color);
+        p.setPen(QPen(QColor(20, 22, 26, 180), 1));
+        drawArrowHead(p, arc.last(), arc[arc.size() - 3]);
+        drawArrowHead(p, arc.first(), arc[2]);
+    }
 }
 
 // ---- size labels ----------------------------------------------------------
@@ -432,25 +556,47 @@ void Viewport::editDimension(int axis)
     for (const DimensionLabel& label : dimensionLabels()) {
         if (label.axis != axis)
             continue;
-        if (!editor_) {
-            editor_ = new QLineEdit(this);
-            editor_->setAlignment(Qt::AlignCenter);
-            editor_->installEventFilter(this);
-            connect(editor_, &QLineEdit::returnPressed, this, [this] { applyTypedDimension(); });
-        }
         editorAxis_ = axis;
+        editorRotates_ = false;
         editorNode_ = *selection_.begin();
-        QRectF box(0, 0, std::max(label.rect.width() + 24, 90.0), 28);
-        box.moveCenter(label.rect.center());
-        editor_->setGeometry(box.toRect());
         // The height label carries a word in front of its number.
         const QString value = axis == 2 ? label.text.section(' ', 1) : label.text;
-        editor_->setText(value);
         // Select just the number, so typing keeps the unit.
-        editor_->setSelection(0, int(value.indexOf(' ')));
-        editor_->show();
-        editor_->setFocus();
+        openEditor(label.rect.center(), value, int(value.indexOf(' ')));
     }
+}
+
+void Viewport::editAngle(int axis)
+{
+    closeEditor();
+    for (const Handle& h : handles())
+        if (h.type == HandleType::Rotate && h.axis == axis) {
+            editorAxis_ = axis;
+            editorRotates_ = true;
+            editorNode_ = *selection_.begin();
+            openEditor(h.screen, QString::fromUtf8("45\u00b0"), 2);
+            showMessage(QString("%1: type the degrees to turn, then press Enter.")
+                            .arg(kTurnNames[axis]));
+        }
+}
+
+void Viewport::openEditor(const QPointF& at, const QString& text, int selectLength)
+{
+    if (!editor_) {
+        editor_ = new QLineEdit(this);
+        editor_->setAlignment(Qt::AlignCenter);
+        editor_->installEventFilter(this);
+        connect(editor_, &QLineEdit::returnPressed, this, [this] { applyTypedDimension(); });
+    }
+    QRectF box(0, 0, std::max(fontMetrics().horizontalAdvance(text) + 44, 90), 28);
+    box.moveCenter(at);
+    box.moveLeft(std::clamp(box.left(), 4.0, std::max(4.0, width() - box.width() - 4)));
+    box.moveTop(std::clamp(box.top(), 4.0, std::max(4.0, height() - box.height() - 4)));
+    editor_->setGeometry(box.toRect());
+    editor_->setText(text);
+    editor_->setSelection(0, selectLength);
+    editor_->show();
+    editor_->setFocus();
 }
 
 void Viewport::closeEditor()
@@ -467,6 +613,22 @@ void Viewport::applyTypedDimension()
 {
     QString text = editor_->text().trimmed().toLower();
     text.replace(',', '.');
+    if (editorRotates_) {
+        text.remove(QChar(0x00B0));
+        bool number = false;
+        const double degrees = text.trimmed().toDouble(&number);
+        const int about = editorAxis_;
+        const NodeId target = editorNode_;
+        closeEditor();
+        if (!number)
+            showMessage("Type a number of degrees, for example 45 or -90.");
+        else
+            applyEdit({target}, [&](Node& n) {
+                n.rotation = eulerFromMatrix(axisRotation(about, degrees) *
+                                             rotationMatrix(n.rotation));
+            });
+        return;
+    }
     double unit = millimetersPer(doc_.units);
     // A typed unit wins over the display unit: "1in", "25 mm".
     const std::pair<const char*, double> suffixes[] = {
@@ -594,22 +756,37 @@ void Viewport::applyHandle(const QPointF& pos, Qt::KeyboardModifiers modifiers)
     const Node& start = *startNode_;
 
     if (h.type == HandleType::Rotate) {
-        const QPointF center = project(start.position);
-        auto angle = [&](const QPointF& p) {
-            return std::atan2(center.y() - p.y(), p.x() - center.x()) * 180 / kPi;
-        };
-        double degrees = std::remainder(angle(pos) - angle(pressPos_), 360.0);
-        Vec3 axis;
-        axis[h.axis] = 1;
-        if (dot(axis, eyeDirection()) < 0)
-            degrees = -degrees;
-        const double step = modifiers & Qt::ControlModifier || doc_.snapStep <= 0 ? 1.0 : 15.0;
+        if ((pos - pressPos_).manhattanLength() < 4 && draggedDegrees_ == 0)
+            return; // still a click, which opens the angle box
+        double degrees = 0, outward = 1;
+        const auto now = ringHit(start, h.axis, pos);
+        if (now && ringHit(start, h.axis, pressPos_)) {
+            degrees = std::remainder((now->first - dragStartAngle_) * 180 / kPi, 360.0);
+            outward = now->second;
+        } else { // nearly edge-on: follow the cursor around the centre instead
+            const QPointF center = project(start.position);
+            auto angle = [&](const QPointF& p) {
+                return std::atan2(center.y() - p.y(), p.x() - center.x()) * 180 / kPi;
+            };
+            degrees = std::remainder(angle(pos) - angle(pressPos_), 360.0);
+            Vec3 axis;
+            axis[h.axis] = 1;
+            if (dot(axis, eyeDirection()) < 0)
+                degrees = -degrees;
+        }
+        // 15° steps near the dial; pull further out (or hold Ctrl) for 1° steps.
+        const bool fine = modifiers & Qt::ControlModifier || doc_.snapStep <= 0 || outward > 1.2;
+        const double step = fine ? 1.0 : 15.0;
         degrees = std::round(degrees / step) * step;
+        draggedDegrees_ = degrees == 0 ? 0 : degrees;
         const Mat3 rotation = axisRotation(h.axis, degrees) * rotationMatrix(start.rotation);
         applyEdit({start.id}, [&](Node& n) {
             n.rotation = degrees == 0 ? start.rotation : eulerFromMatrix(rotation);
         });
-        dragLabel_ = QString("%1°").arg(degrees);
+        dragLabel_ = QString::fromUtf8("%1 %2\u00b0%3")
+                         .arg(kTurnNames[h.axis])
+                         .arg(draggedDegrees_)
+                         .arg(fine ? QString() : QString::fromUtf8("  (drag outward for 1\u00b0 steps)"));
         return;
     }
 
@@ -709,14 +886,24 @@ void Viewport::mousePressEvent(QMouseEvent* e)
     };
 
     const auto list = handles();
+    // Compare distances relative to each handle's own target size.
+    auto reach = [&](const Handle& h) {
+        return QLineF(h.screen, pressPos_).length() /
+               (h.type == HandleType::Rotate ? kRotateRadius : kHandleRadius);
+    };
     const auto nearest = std::min_element(list.begin(), list.end(), [&](auto& a, auto& b) {
-        return QLineF(a.screen, pressPos_).length() < QLineF(b.screen, pressPos_).length();
+        return reach(a) < reach(b);
     });
-    if (nearest != list.end() && QLineF(nearest->screen, pressPos_).length() <= kHandleRadius) {
+    if (nearest != list.end() && reach(*nearest) <= 1) {
         const Handle h = *nearest;
         activeHandle_ = h;
         startNode_ = singleEditable();
         remember();
+        draggedDegrees_ = 0;
+        if (h.type == HandleType::Rotate) {
+            const auto hit = ringHit(*startNode_, h.axis, pressPos_);
+            dragStartAngle_ = hit ? hit->first : h.ringAngle;
+        }
         const Ray ray = rayAt(pressPos_);
         const Mat3 r = startNode_ ? rotationMatrix(startNode_->rotation) : Mat3{};
         if (h.type == HandleType::Resize) {
@@ -780,11 +967,25 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
     switch (drag_) {
     case Drag::None: {
         bool overHandle = false;
-        for (const Handle& h : handles())
-            overHandle |= QLineF(h.screen, pos).length() <= kHandleRadius;
+        int hover = -1;
+        for (const Handle& h : handles()) {
+            const bool rotate = h.type == HandleType::Rotate;
+            const bool over =
+                QLineF(h.screen, pos).length() <= (rotate ? kRotateRadius : kHandleRadius);
+            overHandle |= over;
+            if (over && rotate)
+                hover = h.axis;
+        }
+        if (hover != hoverAxis_) {
+            hoverAxis_ = hover;
+            update();
+        }
         bool overLabel = false;
         for (const DimensionLabel& label : dimensionLabels())
             overLabel |= label.rect.contains(pos);
+        if (hover >= 0)
+            emit message(QString("%1: drag the arrow, or click it to type an angle.")
+                             .arg(kTurnNames[hover]));
         setCursor(overLabel    ? Qt::IBeamCursor
                   : overHandle ? Qt::PointingHandCursor
                                : Qt::ArrowCursor);
@@ -831,7 +1032,13 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e)
             setSelection(next);
         }
     }
+    const bool clickedArrow = drag_ == Drag::Handle &&
+                              activeHandle_.type == HandleType::Rotate && draggedDegrees_ == 0 &&
+                              (e->position() - pressPos_).manhattanLength() < 4;
+    const int axis = activeHandle_.axis;
     finishDrag(false);
+    if (clickedArrow)
+        editAngle(axis);
 }
 
 void Viewport::wheelEvent(QWheelEvent* e)
@@ -1180,24 +1387,14 @@ void Viewport::drawOverlay(QPainter& p)
 {
     const auto list = handles();
     const auto single = singleEditable();
+    const bool turning = drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate;
 
-    if (drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate && startNode_) {
-        const double radius = length(dimensions(*startNode_) * 0.5) +
-                              32 * worldPerPixel(startNode_->position);
-        QPolygonF ring;
-        for (int i = 0; i <= 72; ++i) {
-            const double a = i * kPi / 36;
-            Vec3 offset;
-            offset[(activeHandle_.axis + 1) % 3] = std::cos(a) * radius;
-            offset[(activeHandle_.axis + 2) % 3] = std::sin(a) * radius;
-            ring << project(startNode_->position + offset);
-        }
-        p.setPen(QPen(kAccent, 2));
-        p.setBrush(Qt::NoBrush);
-        p.drawPolyline(ring);
-    }
+    if (drag_ != Drag::Orbit && drag_ != Drag::Pan)
+        drawRotation(p, list);
 
     for (const Handle& h : list) {
+        if (turning)
+            break; // only the dial while rotating
         p.setOpacity(1.0);
         p.setPen(QPen(QColor(30, 36, 48), 1.4));
         p.setBrush(Qt::white);
@@ -1230,23 +1427,13 @@ void Viewport::drawOverlay(QPainter& p)
                                     h.screen - dir * 5 - side * 7});
             break;
         }
-        case HandleType::Rotate: {
-            const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
-            p.setPen(QPen(colors[h.axis], 1.6));
-            p.setBrush(QColor(245, 247, 250, 240));
-            p.drawEllipse(h.screen, 8, 8);
-            p.setBrush(Qt::NoBrush);
-            p.drawArc(QRectF(h.screen - QPointF(4, 4), QSizeF(8, 8)), 90 * 16, 270 * 16);
-            p.setBrush(colors[h.axis]);
-            p.drawPolygon(QPolygonF{h.screen + QPointF(2, -4), h.screen + QPointF(-2, -6.5),
-                                    h.screen + QPointF(-2, -1.5)});
-            break;
-        }
+        case HandleType::Rotate:
+            break; // drawn by drawRotation
         }
     }
 
     p.setOpacity(1.0);
-    if (drag_ != Drag::Orbit && drag_ != Drag::Pan)
+    if (drag_ != Drag::Orbit && drag_ != Drag::Pan && !turning && hoverAxis_ < 0)
         for (const DimensionLabel& label : dimensionLabels())
             drawLabel(p, label.rect.center(), label.text);
     if (drag_ == Drag::Box) {

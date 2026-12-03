@@ -14,3 +14,5 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- New rotation controls: curved arrows in the plane they turn, a degree dial on
+  hover and while dragging, and click-to-type angles.

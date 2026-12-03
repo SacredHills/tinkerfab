@@ -278,7 +278,8 @@ void MainWindow::createActions()
             "Move: drag an object, or use arrow keys (Ctrl+Up/Down for height)\n"
             "Resize: white and black squares (Shift keeps proportions)\n"
             "Exact size: click a size label next to the object, type, press Enter\n"
-            "Rotate: round handles (Ctrl for 1° steps)\n\n"
+            "Rotate: drag a curved arrow (15° steps; pull outward or hold Ctrl for 1°),\n"
+            "or click the arrow and type the degrees\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
 

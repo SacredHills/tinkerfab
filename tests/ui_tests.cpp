@@ -70,7 +70,7 @@ protected:
                 (type != HandleType::Rotate || h.axis == axis))
                 return h;
         ADD_FAILURE() << "handle not found";
-        return {type, 0, 0, 2, {}, false};
+        return {type, 0, 0, 2, {}, false, 0};
     }
     QDoubleSpinBox* field(const char* name)
     {
@@ -177,6 +177,41 @@ TEST_F(Ui, LiftAndRotateHandles)
     const QPointF r = knob - center;
     drag(knob, center + QPointF(r.y(), -r.x())); // 90° counter-clockwise
     EXPECT_NEAR(only()->rotation.z, 90, 1e-6);
+}
+
+TEST_F(Ui, EveryRotateArrowTurnsAboutItsOwnAxis)
+{
+    for (int axis = 0; axis < 3; ++axis) {
+        SCOPED_TRACE(axis);
+        doc().reset({});
+        const auto cube = addCube();
+        const Handle arrow = handle(HandleType::Rotate, 0, 0, axis);
+        // Drag about a quarter turn around the centre.
+        const QPointF centre = view().project(cube->position);
+        const QPointF out = arrow.screen - centre;
+        mouse(QEvent::MouseButtonPress, arrow.screen, Qt::LeftButton, Qt::LeftButton);
+        mouse(QEvent::MouseMove, centre + QPointF(out.y(), -out.x()), Qt::NoButton,
+              Qt::LeftButton);
+        const double turned = view().draggedAngle();
+        mouse(QEvent::MouseButtonRelease, arrow.screen, Qt::LeftButton, Qt::NoButton);
+        EXPECT_GE(std::abs(turned), 30);
+        const Mat3 expected = axisRotation(axis, turned);
+        const Mat3 actual = rotationMatrix(only()->rotation);
+        for (int i = 0; i < 3; ++i)
+            EXPECT_LT(length(actual.column(i) - expected.column(i)), 1e-6);
+    }
+}
+
+TEST_F(Ui, ClickingARotateArrowLetsYouTypeTheAngle)
+{
+    addCube();
+    click(handle(HandleType::Rotate, 0, 0, 2).screen);
+    QLineEdit* editor = view().dimensionEditor();
+    ASSERT_TRUE(editor && editor->isVisible());
+    EXPECT_EQ(only()->rotation.z, 0) << "a click alone must not turn anything";
+    editor->setText("30");
+    QTest::keyClick(editor, Qt::Key_Return);
+    EXPECT_NEAR(only()->rotation.z, 30, 1e-6);
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

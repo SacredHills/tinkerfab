@@ -27,6 +27,7 @@ struct Handle {
     int axis = 2;       // Rotate: world axis
     QPointF screen;
     bool behind = false;
+    double ringAngle = 0; // Rotate: where on its ring the arrow sits, radians
 };
 
 // A clickable size next to the selected object (axis 0 width, 1 depth, 2 height).
@@ -73,7 +74,11 @@ public:
     std::vector<DimensionLabel> dimensionLabels() const;
     // Open a text box over a size label. Enter applies, Escape cancels.
     void editDimension(int axis);
+    // Open a text box asking how far to turn about a world axis.
+    void editAngle(int axis);
     QLineEdit* dimensionEditor() const { return editor_; }
+    // Angle of the rotation being dragged, in degrees.
+    double draggedAngle() const { return draggedDegrees_; }
     NodeId pick(const QPointF& screen, Vec3* hit = nullptr) const;
 
 signals:
@@ -117,6 +122,13 @@ private:
     double snapped(double v) const;
     void finishDrag(bool cancel);
 
+    void openEditor(const QPointF& at, const QString& text, int selectLength);
+    double ringRadius(const Node& node) const;
+    Vec3 ringPoint(const Node& node, int axis, double angle, double radius) const;
+    // Angle of the cursor on a rotation ring, and how far out it is (radii).
+    std::optional<std::pair<double, double>> ringHit(const Node& node, int axis,
+                                                     const QPointF& screen) const;
+    void drawRotation(QPainter& p, const std::vector<Handle>& handles);
     void closeEditor();
     void applyTypedDimension();
     void drawScene();
@@ -132,7 +144,7 @@ private:
 
     Drag drag_ = Drag::None;
     QPointF pressPos_, lastPos_;
-    Handle activeHandle_{HandleType::Lift, 0, 0, 2, {}, false};
+    Handle activeHandle_{HandleType::Lift, 0, 0, 2, {}, false, 0};
     NodePtr startNode_;                       // single selection at drag start
     std::map<NodeId, Vec3> startPositions_;
     Vec3 grabPoint_;
@@ -142,6 +154,10 @@ private:
 
     QLineEdit* editor_ = nullptr;
     int editorAxis_ = 0;
+    bool editorRotates_ = false;
+    int hoverAxis_ = -1;         // rotation arrow under the cursor
+    double dragStartAngle_ = 0;  // radians
+    double draggedDegrees_ = 0;
     NodeId editorNode_ = 0;
 
     QString toast_;
