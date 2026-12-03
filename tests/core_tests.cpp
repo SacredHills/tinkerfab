@@ -75,6 +75,12 @@ TEST(Primitives, UnevenProportionsStillFillTheRequestedSize)
     }
 }
 
+TEST(Primitives, StretchedSphereIsATrueEllipsoid)
+{
+    const Node n = shape("sphere", {}, {30, 18, 12});
+    EXPECT_NEAR(volume(localShape(n)), 4.0 / 3 * kPi * 15 * 9 * 6, 0.05);
+}
+
 TEST(Primitives, ExactVolumes)
 {
     EXPECT_NEAR(nodeVolume(makeShape("cube")), 8000, 1e-6);
@@ -155,13 +161,13 @@ TEST(Booleans, FailureLeavesTheDocumentUntouched)
     Node big = shape("cube", {0, 0, 0}, {30, 30, 30});
     big.hole = true;
     const NodeId b = doc.add(big);
-    const NodeId far = doc.add(shape("cube", {100, 0, 0}, {10, 10, 10}));
+    const NodeId distant = doc.add(shape("cube", {100, 0, 0}, {10, 10, 10}));
     const auto before = doc.nodes();
 
     Status s = doc.group({a, b}, GroupOp::Combine);
     EXPECT_FALSE(s);
     EXPECT_FALSE(s.message.empty());
-    EXPECT_FALSE(doc.group({a, far}, GroupOp::Intersect));
+    EXPECT_FALSE(doc.group({a, distant}, GroupOp::Intersect));
     EXPECT_EQ(doc.nodes(), before);
 }
 

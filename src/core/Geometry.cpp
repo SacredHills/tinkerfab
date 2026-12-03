@@ -25,6 +25,7 @@
 #include <Bnd_Box.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <GProp_GProps.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <Poly_Triangulation.hxx>
@@ -429,6 +430,35 @@ TopoDS_Shape worldShape(const Node& node)
     return applyAffine(localShape(node), node.transform());
 }
 
+namespace {
+// OCCT's bounds optimiser can stop short of the true extreme on free-form
+// surfaces (seen with a stretched sphere on Apple Silicon). Points of a fine
+// tessellation lie on the surface, so adding them can only correct that.
+void addSurfaceSamples(const TopoDS_Shape& shape, Bounds& bounds)
+{
+    bool freeForm = false;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More() && !freeForm; ex.Next()) {
+        const auto type = BRepAdaptor_Surface(TopoDS::Face(ex.Current())).GetType();
+        freeForm = type == GeomAbs_BSplineSurface || type == GeomAbs_BezierSurface;
+    }
+    if (!freeForm)
+        return;
+    const TopoDS_Shape copy = BRepBuilderAPI_Copy(shape).Shape();
+    const double deflection = std::max(length(bounds.size()) * 2e-4, 1e-3);
+    BRepMesh_IncrementalMesh mesher(copy, deflection, false, 0.1, false);
+    for (TopExp_Explorer ex(copy, TopAbs_FACE); ex.More(); ex.Next()) {
+        TopLoc_Location location;
+        const auto tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), location);
+        if (tri.IsNull())
+            continue;
+        for (int i = 1; i <= tri->NbNodes(); ++i) {
+            const gp_Pnt p = tri->Node(i).Transformed(location.Transformation());
+            bounds.add(Vec3{p.X(), p.Y(), p.Z()});
+        }
+    }
+}
+} // namespace
+
 Bounds exactBounds(const TopoDS_Shape& shape)
 {
     Bnd_Box box;
@@ -440,6 +470,7 @@ Bounds exactBounds(const TopoDS_Shape& shape)
     box.Get(x0, y0, z0, x1, y1, z1);
     b.add(Vec3{x0, y0, z0});
     b.add(Vec3{x1, y1, z1});
+    addSurfaceSamples(shape, b);
     return b;
 }
 
