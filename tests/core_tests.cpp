@@ -1300,6 +1300,31 @@ TEST(Shaping, SmoothOutlineRoundsGentleCornersAndKeepsTheShapeInPlace)
     EXPECT_THROW(smoothed(makeShape("cube")), GeometryError);
 }
 
+// Regression: a thin forked window bar "crossed itself" when smoothed.
+TEST(Shaping, SmoothOutlineKeepsThinForkedBarsFromCrossing)
+{
+    // Traced from the shape that failed, in tenths of a millimetre.
+    const std::vector<std::array<double, 2>> corners{
+        {313, 342}, {335, 312}, {390, 355}, {438, 408}, {469, 464}, {500, 408},
+        {552, 355}, {607, 309}, {632, 342}, {579, 383}, {527, 446}, {484, 521},
+        {477, 928}, {449, 928}, {455, 520}, {418, 448}, {364, 383}};
+    Outline outline{{corners[0][0] / 10, corners[0][1] / 10}};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto a = corners[i], b = corners[(i + 1) % corners.size()];
+        for (double t : {1 / 3.0, 2 / 3.0, 1.0})
+            outline.push_back({(a[0] + (b[0] - a[0]) * t) / 10, (a[1] + (b[1] - a[1]) * t) / 10});
+    }
+    Node bar = makeShape("cube");
+    bar.kind = ShapeKind::Imported;
+    bar.model = makeExtrudedModel({{outline}}, 2, true);
+    bar.size = bar.model->size;
+
+    const Node round = smoothed(bar);
+    const double before = volume(worldShape(bar));
+    EXPECT_NEAR(volume(worldShape(round)), before, before * 0.1);
+    EXPECT_NEAR(round.size.x, bar.size.x, 1);
+}
+
 // Regression: saving a scene of sculpted models as STL froze the app.
 TEST(Export, DetailedSculptedModelsSaveQuickly)
 {

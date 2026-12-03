@@ -161,8 +161,9 @@ bool straight(const TopoDS_Edge& edge)
     return true;
 }
 
-// Curves through the corners that turn gently. Handles are a third of their own
-// side, so a short side next to a long one cannot loop.
+// Curves through the corners that turn gently. At each corner the handles are a
+// third of the shorter side meeting there: a long side that took a third of its
+// own length would swing far enough to cross a thin shape's other edge.
 Outline rounded(const std::vector<P2>& points)
 {
     const std::size_t n = points.size();
@@ -178,16 +179,21 @@ Outline rounded(const std::vector<P2>& points)
         if (in[0] * out[0] + in[1] * out[1] > std::cos(55 * kPi / 180))
             tangent[i] = unit({in[0] + out[0], in[1] + out[1]});
     }
+    auto length2 = [&](std::size_t i, std::size_t j) {
+        return std::hypot(points[j][0] - points[i][0], points[j][1] - points[i][1]);
+    };
+    auto reach = [&](std::size_t i) {
+        return std::min(length2((i + n - 1) % n, i), length2(i, (i + 1) % n)) / 3;
+    };
     Outline result{points[0]};
     for (std::size_t i = 0; i < n; ++i) {
         const std::size_t j = (i + 1) % n;
         const P2 a = points[i], b = points[j], side = minus(b, a);
-        const double third = std::hypot(side[0], side[1]) / 3;
-        result.push_back(tangent[i] ? P2{a[0] + (*tangent[i])[0] * third,
-                                         a[1] + (*tangent[i])[1] * third}
+        result.push_back(tangent[i] ? P2{a[0] + (*tangent[i])[0] * reach(i),
+                                         a[1] + (*tangent[i])[1] * reach(i)}
                                     : P2{a[0] + side[0] / 3, a[1] + side[1] / 3});
-        result.push_back(tangent[j] ? P2{b[0] - (*tangent[j])[0] * third,
-                                         b[1] - (*tangent[j])[1] * third}
+        result.push_back(tangent[j] ? P2{b[0] - (*tangent[j])[0] * reach(j),
+                                         b[1] - (*tangent[j])[1] * reach(j)}
                                     : P2{b[0] - side[0] / 3, b[1] - side[1] / 3});
         result.push_back(b);
     }
