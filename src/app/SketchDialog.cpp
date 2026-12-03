@@ -104,7 +104,7 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
         dragged_ = hit;
         return;
     }
-    if (tool != Tool::Lines) {
+    if (tool != Tool::Lines && tool != Tool::Curve) {
         dragStart_ = snapped(at);
         return;
     }
@@ -113,7 +113,7 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
     const QPointF p = snapped(at);
     if (shapes_.back().points.empty() || shapes_.back().points.back() != p) {
         shapes_.back().points.push_back(p);
-        shapes_.back().smooth.push_back(false);
+        shapes_.back().smooth.push_back(tool == Tool::Curve);
     }
     update();
 }
@@ -285,13 +285,26 @@ void SketchCanvas::paintEvent(QPaintEvent*)
     p.drawPath(fill);
     for (const Shape& s : shapes_) {
         if (!s.closed && !s.points.empty()) {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(kLine, 2));
-            for (std::size_t i = 1; i < s.points.size(); ++i)
-                p.drawLine(toScreen(s.points[i - 1]), toScreen(s.points[i]));
-            if (hover_ && tool == Tool::Lines) {
-                p.setPen(QPen(kLine, 1, Qt::DashLine));
-                p.drawLine(toScreen(s.points.back()), toScreen(*hover_));
+            // The shape as it would be if closed now, with the pointer as its
+            // next point, so curves can be seen while they are drawn.
+            Shape next = s;
+            if (hover_ && (tool == Tool::Lines || tool == Tool::Curve) &&
+                *hover_ != s.points.back()) {
+                next.points.push_back(*hover_);
+                next.smooth.push_back(tool == Tool::Curve);
+            }
+            if (next.points.size() >= 2) {
+                const Outline o = outline(next);
+                auto at = [&](std::size_t i) { return toScreen({o[i][0], o[i][1]}); };
+                p.setBrush(Qt::NoBrush);
+                for (std::size_t i = 0, k = 1; i + 3 < o.size() && k < next.points.size();
+                     i += 3, ++k) {
+                    QPainterPath piece(at(i));
+                    piece.cubicTo(at(i + 1), at(i + 2), at(i + 3));
+                    const bool pending = k >= s.points.size(); // to the pointer
+                    p.setPen(QPen(kLine, pending ? 1 : 2, pending ? Qt::DashLine : Qt::SolidLine));
+                    p.drawPath(piece);
+                }
             }
         }
         for (std::size_t i = 0; i < s.points.size(); ++i) {
@@ -333,14 +346,21 @@ SketchDialog::SketchDialog(Units units, QWidget* parent) : QDialog(parent)
     canvas_->setProperty("unit", millimetersPer(units));
     canvas_->setProperty("suffix", unitSuffix(units));
     auto* tools = new QButtonGroup(this);
-    int i = 0;
-    for (const char* name : {"Lines", "Rectangle", "Circle"}) {
-        auto* b = new QPushButton(name); // shows clearly which is chosen
+    using Tool = SketchCanvas::Tool;
+    const struct {
+        const char *name, *label;
+        Tool tool;
+    } choices[] = {{"Lines", "Lines", Tool::Lines},
+                   {"Curve", "Smooth curve", Tool::Curve},
+                   {"Rectangle", "Rectangle", Tool::Rectangle},
+                   {"Circle", "Circle", Tool::Circle}};
+    for (const auto& choice : choices) {
+        auto* b = new QPushButton(choice.label); // shows clearly which is chosen
         b->setAutoDefault(false);
-        b->setObjectName(QString("tool%1").arg(name));
+        b->setObjectName(QString("tool%1").arg(choice.name));
         b->setCheckable(true);
-        b->setChecked(i == 0);
-        tools->addButton(b, i++);
+        b->setChecked(choice.tool == Tool::Lines);
+        tools->addButton(b, int(choice.tool));
         top->addWidget(b);
     }
     connect(tools, &QButtonGroup::idClicked, this,
@@ -357,9 +377,10 @@ SketchDialog::SketchDialog(Units units, QWidget* parent) : QDialog(parent)
     top->addStretch();
     layout->addLayout(top);
 
-    auto* help = new QLabel("Lines: click corners, then click the first point to close. Drag a "
-                            "point to move it; right-click it to make it a smooth curve. A shape "
-                            "inside another is a hole. Wheel zooms, middle-drag pans.");
+    auto* help = new QLabel("Lines or Smooth curve: click points, then click the first point to "
+                            "close. Drag a point to move it; right-click it to switch between "
+                            "sharp (white) and smooth (orange). A shape inside another is a hole. "
+                            "Wheel zooms, middle-drag pans.");
     help->setWordWrap(true);
     layout->addWidget(help);
     layout->addWidget(canvas_, 1);

@@ -11,6 +11,8 @@ Intel) and an Ubuntu package built by CI.
 - Group, keep colors: move parts as one without welding them. Sculpted and very
   detailed models can now be grouped. Projects that use it need this version or
   newer.
+- Sketch has a Smooth curve tool: click a few points to draw a flowing outline,
+  seen while you draw.
 - Resizing round shapes is far faster (a sphere step went from about 850 ms to
   about 1 ms on the development machine).
 - Click a size label in the 3D view to type an exact size; labels no longer sit

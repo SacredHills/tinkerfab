@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/TextShape.h"
 #include "core/Clay.h"
+#include "core/Import.h"
 #include "core/ProjectIO.h"
 #include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
@@ -354,6 +355,27 @@ TEST_F(Ui, GroupKeepsDetailedColourfulPartsTogether)
     view().setSelection({doc().nodes()[0]->id, doc().nodes()[1]->id});
     window.action("groupKeep")->trigger();
     EXPECT_EQ(doc().nodes().size(), 1u);
+}
+
+TEST_F(Ui, SmoothCurveToolDrawsRoundedOutlines)
+{
+    SketchDialog dialog(Units::Millimeters);
+    dialog.show();
+    QApplication::processEvents();
+    SketchCanvas& canvas = dialog.canvas();
+    dialog.findChild<QPushButton*>("toolCurve")->click();
+    auto at = [&](double x, double y, Qt::MouseButton b = Qt::LeftButton) {
+        QTest::mouseClick(&canvas, b, {}, canvas.toScreen({x, y}).toPoint());
+    };
+    for (const QPointF p : {QPointF(-10, -10), QPointF(10, -10), QPointF(10, 10), QPointF(-10, 10)})
+        at(p.x(), p.y());
+    canvas.grab(); // the half-drawn curve paints
+    at(-10, -10);  // close
+    const double round = std::abs(volume(makeExtrudedModel({canvas.outlines()}, 1, true)->brep));
+    EXPECT_GT(round, 450) << "four smooth points bulge past the 400 mm\u00b2 square";
+    for (const QPointF p : {QPointF(-10, -10), QPointF(10, -10), QPointF(10, 10), QPointF(-10, 10)})
+        at(p.x(), p.y(), Qt::RightButton); // back to sharp corners
+    EXPECT_NEAR(volume(makeExtrudedModel({canvas.outlines()}, 1, true)->brep), 400, 1);
 }
 
 TEST_F(Ui, MeasuringCatchesCornersAndReadsTheDistance)

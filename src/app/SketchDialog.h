@@ -20,7 +20,7 @@ class LengthBox;
 class SketchCanvas : public QWidget {
     Q_OBJECT
 public:
-    enum class Tool { Lines, Rectangle, Circle };
+    enum class Tool { Lines, Rectangle, Circle, Curve };
 
     explicit SketchCanvas(QWidget* parent = nullptr);
 
