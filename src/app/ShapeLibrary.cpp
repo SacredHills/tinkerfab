@@ -1,6 +1,7 @@
 #include "app/ShapeLibrary.h"
 
 #include "app/Icons.h"
+#include "app/TextShape.h"
 #include "app/Viewport.h"
 
 #include <QLabel>
@@ -50,9 +51,12 @@ ShapeLibrary::ShapeLibrary(QWidget* parent) : QWidget(parent)
     list_->setDragDropMode(QAbstractItemView::DragOnly);
     layout->addWidget(list_);
 
-    for (const char* id : {"cube", "box", "sphere", "cylinder", "cone", "torus", "wedge",
+    for (const char* id : {"cube", "box", "text", "sphere", "cylinder", "cone", "torus", "wedge",
                            "pyramid", "roof", "tube", "roundedbox", "polygon"}) {
-        const Node node = makeShape(id);
+        const bool isText = QString(id) == "text";
+        Node node = isText ? makeTextNode("A", "Arial", true) : libraryShape(id);
+        if (isText)
+            node.size.z = 10; // a chunkier letter reads better as an icon
         const QString name = QString::fromStdString(node.name);
         auto* item = new QListWidgetItem(QIcon(shapeThumbnail(node, 120)), name, list_);
         item->setData(Qt::UserRole, QString(id));

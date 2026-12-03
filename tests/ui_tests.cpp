@@ -1,4 +1,6 @@
 #include "app/MainWindow.h"
+#include "app/TextShape.h"
+#include "core/ProjectIO.h"
 #include "app/ObjectTree.h"
 #include "app/PropertiesPanel.h"
 #include "app/ShapeLibrary.h"
@@ -103,7 +105,7 @@ TEST_F(Ui, DroppingALibraryShapeCreatesItOnTheFloor)
 TEST_F(Ui, LibraryHasEveryShapeAndSearches)
 {
     QListWidget* list = window.library().list();
-    ASSERT_EQ(list->count(), 12);
+    ASSERT_EQ(list->count(), 13);
     window.library().setFilter("box");
     int shown = 0;
     for (int i = 0; i < list->count(); ++i)
@@ -232,6 +234,69 @@ TEST_F(Ui, ImportedFilesArriveSelectedAndBehaveLikeShapes)
     QTest::keyClick(view().dimensionEditor(), Qt::Key_Return);
     EXPECT_NEAR(only()->size.z, 12, 1e-6);
     EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-6);
+}
+
+TEST_F(Ui, TextIsSolidLetteringThatCanBeReworded)
+{
+    view().addShape("text");
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    const auto first = only();
+    EXPECT_EQ(first->text, "TEXT");
+    EXPECT_NEAR(first->size.y, 20, 1) << "capitals are 20 mm tall";
+    EXPECT_NEAR(first->size.z, 5, 1e-6);
+    EXPECT_TRUE(isValidSolid(worldShape(*first)));
+
+    auto* words = window.properties().findChild<QLineEdit*>("text");
+    ASSERT_TRUE(words);
+    words->setText("TEXT TEXT");
+    emit words->editingFinished();
+    EXPECT_EQ(only()->text, "TEXT TEXT");
+    EXPECT_GT(only()->size.x, first->size.x * 1.8);
+    EXPECT_NEAR(only()->size.y, first->size.y, 0.1);
+    window.action("undo")->trigger();
+    EXPECT_EQ(only()->text, "TEXT");
+
+    field("letterSize")->setValue(40);
+    EXPECT_NEAR(only()->size.x, first->size.x * 2, 0.1);
+    EXPECT_NEAR(only()->size.y, first->size.y * 2, 0.1);
+    EXPECT_NEAR(only()->size.z, first->size.z, 1e-6);
+}
+
+TEST_F(Ui, LettersKeepTheirHolesAndCanBeEngraved)
+{
+    const Node o = makeTextNode("O", "Arial", true);
+    const Node full = [&] {
+        Node box = makeShape("cube");
+        box.size = {o.size.x, o.size.y, o.size.z};
+        return box;
+    }();
+    EXPECT_TRUE(isValidSolid(worldShape(o)));
+    EXPECT_LT(volume(worldShape(o)), volume(worldShape(full)) * 0.7);
+
+    // Digits, accents, punctuation and a serif italic-ish mix all build.
+    for (const char* words : {"Agj@&8%", "\u00c9l\u00e8ve #42"}) {
+        SCOPED_TRACE(words);
+        EXPECT_TRUE(isValidSolid(worldShape(makeTextNode(QString::fromUtf8(words), "Arial", false))));
+    }
+    EXPECT_THROW(makeTextNode("   ", "Arial", true), GeometryError);
+
+    Node plate = makeShape("box");
+    plate.size = {90, 30, 5};
+    plate.position = {0, 0, 2.5};
+    Node cut = makeTextNode("BOB", "Arial", true);
+    cut.position = {0, 0, 5};
+    cut.hole = true;
+    const auto a = doc().add(plate), b = doc().add(cut);
+    NodeId g = 0;
+    const Status s = doc().group({a, b}, GroupOp::Combine, &g);
+    ASSERT_TRUE(s) << s.message;
+    EXPECT_LT(volume(worldShape(*doc().find(g))), 90 * 30 * 5 - 200);
+
+    Document loaded;
+    CameraState camera;
+    ASSERT_TRUE(deserializeProject(serializeProject(doc(), camera), loaded, camera));
+    ASSERT_TRUE(loaded.ungroup(loaded.nodes().front()->id));
+    EXPECT_EQ(loaded.nodes().back()->text, "BOB");
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

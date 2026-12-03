@@ -46,6 +46,10 @@ struct Node {
 
     std::shared_ptr<const ImportedModel> model; // Imported: shared, never modified
 
+    // Set for text objects (an Imported model generated from these).
+    std::string text, font;
+    bool bold = false;
+
     GroupOp op = GroupOp::Combine;
     std::vector<std::shared_ptr<const Node>> children; // in group-local coordinates
 

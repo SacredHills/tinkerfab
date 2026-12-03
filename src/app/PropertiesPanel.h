@@ -5,6 +5,7 @@
 
 class QCheckBox;
 class QDoubleSpinBox;
+class QFontComboBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
@@ -26,6 +27,7 @@ public:
 private:
     void edit(const std::function<void(Node&)>& change);
     void chooseColor(const QColor& color);
+    void applyText();
 
     Document& doc_;
     Viewport& viewport_;
@@ -35,6 +37,11 @@ private:
     QWidget* body_;
     QWidget* single_; // rows that only make sense for one object
     QLineEdit* name_;
+    QWidget* textBox_; // only for text objects
+    QLineEdit* text_;
+    QFontComboBox* font_;
+    QCheckBox* bold_;
+    QDoubleSpinBox* letterSize_;
     QPushButton* solid_;
     QPushButton* hole_;
     QSlider* transparency_;

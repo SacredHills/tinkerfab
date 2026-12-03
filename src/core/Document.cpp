@@ -33,7 +33,8 @@ bool unchanged(const Node& a, const Node& b)
            a.cornerRadius == b.cornerRadius && a.sides == b.sides && a.wall == b.wall &&
            a.color == b.color && a.transparency == b.transparency && a.hole == b.hole &&
            a.visible == b.visible && a.locked == b.locked && a.op == b.op &&
-           a.children == b.children && a.model == b.model;
+           a.children == b.children && a.model == b.model &&
+           a.text == b.text && a.font == b.font && a.bold == b.bold;
 }
 
 // Express parent∘child as a single node transform. Fails if that needs shear.

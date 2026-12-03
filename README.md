@@ -15,6 +15,8 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Align, space evenly, mirror, duplicate, copy/paste, lock, hide, rename
 - Undo/redo
 - Save and open `.cadproj` projects, with autosave, crash recovery and backups
+- Text shapes in any installed font; change the words, font or letter size later,
+  or make it a hole and group it to engrave
 - Import STL, OBJ, STEP and SVG (File → Import, Ctrl+I, or drop a file on the
   window). SVG drawings arrive 3 mm thick; click the height label to change it.
   Meshes can be cut with holes if they are watertight and at most 50,000

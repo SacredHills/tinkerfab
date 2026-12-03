@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/TextShape.h"
 #include "core/Import.h"
 #include "app/Theme.h"
 
@@ -34,6 +35,7 @@ int main(int argc, char** argv)
             probe.show();
             QApplication::processEvents();
             probe.document().add(tf::makeShape("roundedbox"));
+            probe.document().add(tf::libraryShape("text"));
             const std::filesystem::path out(arguments.at(2).toStdU16String());
             tf::exportStl(probe.document().nodes(), out / "smoke.stl", false);
             tf::exportStep(probe.document().nodes(), out / "smoke.step");

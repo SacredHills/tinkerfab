@@ -127,6 +127,11 @@ json write(const Node& n)
         j["wall"] = n.wall;
         if (n.model)
             j["model"] = writeModel(*n.model);
+        if (!n.text.empty()) {
+            j["text"] = n.text;
+            j["font"] = n.font;
+            j["bold"] = n.bold;
+        }
     }
     return j;
 }
@@ -164,6 +169,9 @@ std::shared_ptr<Node> read(const json& j, int depth)
         n->wall = j.value("wall", 2.0);
         if (n->kind == ShapeKind::Imported)
             n->model = readModel(j.at("model"));
+        n->text = j.value("text", "");
+        n->font = j.value("font", "");
+        n->bold = j.value("bold", false);
     }
     return n;
 }

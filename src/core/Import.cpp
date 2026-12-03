@@ -216,12 +216,13 @@ bool inside(const Contour& c, std::pair<double, double> p)
     return in;
 }
 
-std::optional<Contour> contour(const NSVGpath& path)
+std::optional<Contour> contour(const Outline& path)
 {
     BRepBuilderAPI_MakeWire wire;
     Contour out;
-    // SVG's Y axis points down.
-    auto point = [&](int i) { return gp_Pnt(path.pts[2 * i], -path.pts[2 * i + 1], 0); };
+    if (path.size() < 4)
+        return std::nullopt;
+    auto point = [&](size_t i) { return gp_Pnt(path[i][0], path[i][1], 0); };
     const gp_Pnt first = point(0);
     gp_Pnt last = first;
     int edges = 0;
@@ -235,7 +236,7 @@ std::optional<Contour> contour(const NSVGpath& path)
         last = to;
         ++edges;
     };
-    for (int i = 0; i + 3 < path.npts; i += 3) {
+    for (size_t i = 0; i + 3 < path.size(); i += 3) {
         const gp_Pnt a = last, b = point(i + 1), c = point(i + 2), d = snap(point(i + 3));
         auto offLine = [&](const gp_Pnt& p) {
             const gp_Vec along(a, d), to(a, p);
@@ -325,6 +326,27 @@ void extrude(const std::vector<Contour>& contours, bool evenOdd, double height,
     }
 }
 
+// Join extruded pieces into one shape.
+std::shared_ptr<const ImportedModel> joined(const TopTools_ListOfShape& solids)
+{
+    TopoDS_Shape result = solids.First();
+    if (solids.Size() > 1) {
+        TopTools_ListOfShape arguments, tools = solids;
+        arguments.Append(tools.First());
+        tools.RemoveFirst();
+        BRepAlgoAPI_Fuse fuse;
+        fuse.SetArguments(arguments);
+        fuse.SetTools(tools);
+        fuse.Build();
+        if (!fuse.IsDone() || fuse.HasErrors())
+            throw GeometryError("The outlines could not be joined.");
+        ShapeUpgrade_UnifySameDomain unify(fuse.Shape());
+        unify.Build();
+        result = unify.Shape();
+    }
+    return makeBrepModel(result);
+}
+
 std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, std::string& note)
 {
     const bool hasText = data.find("<text") != std::string::npos;
@@ -348,7 +370,10 @@ std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, st
             }
             if ((total += path->npts / 3) > 20000)
                 throw GeometryError("This drawing is too detailed to import. Simplify it first.");
-            if (auto c = contour(*path))
+            Outline outline; // SVG's Y axis points down
+            for (int i = 0; i < path->npts; ++i)
+                outline.push_back({path->pts[2 * i], -path->pts[2 * i + 1]});
+            if (auto c = contour(outline))
                 (filled ? contours : outlines).push_back(std::move(*c));
         }
         extrude(contours, shape->fillRule == NSVG_FILLRULE_EVENODD, height, solids, skipped);
@@ -358,28 +383,13 @@ std::shared_ptr<const ImportedModel> readSvg(std::string data, double height, st
         throw GeometryError("No filled or closed shapes were found in this drawing. "
                             "Convert text and strokes to paths first.");
 
-    TopoDS_Shape result = solids.First();
-    if (solids.Size() > 1) {
-        TopTools_ListOfShape arguments, tools = solids;
-        arguments.Append(tools.First());
-        tools.RemoveFirst();
-        BRepAlgoAPI_Fuse fuse;
-        fuse.SetArguments(arguments);
-        fuse.SetTools(tools);
-        fuse.Build();
-        if (!fuse.IsDone() || fuse.HasErrors())
-            throw GeometryError("The shapes in this drawing could not be joined.");
-        ShapeUpgrade_UnifySameDomain unify(fuse.Shape());
-        unify.Build();
-        result = unify.Shape();
-    }
     if (skipped)
         note += std::to_string(skipped) + " self-crossing outline(s) were left out. ";
     if (lines)
         note += std::to_string(lines) + " open line(s) have no area and were left out. ";
     if (hasText)
         note += "Text is not imported; convert it to paths first. ";
-    return makeBrepModel(result);
+    return joined(solids);
 }
 
 std::string extension(const std::filesystem::path& path)
@@ -391,6 +401,30 @@ std::string extension(const std::filesystem::path& path)
 }
 
 } // namespace
+
+std::shared_ptr<const ImportedModel> makeExtrudedModel(
+    const std::vector<std::vector<Outline>>& groups, double thickness)
+{
+    try {
+        TopTools_ListOfShape solids;
+        int skipped = 0;
+        for (const auto& group : groups) {
+            std::vector<Contour> contours;
+            for (const Outline& outline : group)
+                if (auto c = contour(outline))
+                    contours.push_back(std::move(*c));
+            extrude(contours, false, thickness, solids, skipped);
+        }
+        // Dropping part of a word silently would be worse than refusing it.
+        if (skipped)
+            throw GeometryError("Some of these outlines cross themselves.");
+        if (solids.IsEmpty())
+            throw GeometryError("There is nothing to draw.");
+        return joined(solids);
+    } catch (const Standard_Failure&) {
+        throw GeometryError("The geometry kernel could not build these outlines.");
+    }
+}
 
 bool importNeedsUnits(const std::filesystem::path& path)
 {

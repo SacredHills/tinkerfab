@@ -1,4 +1,5 @@
 #include "app/Viewport.h"
+#include "app/TextShape.h"
 
 #include <QDragEnterEvent>
 #include <QKeyEvent>
@@ -1085,7 +1086,7 @@ void Viewport::keyPressEvent(QKeyEvent* e)
 
 Node Viewport::ghostAt(const QString& libraryId, const QPointF& screen) const
 {
-    Node n = makeShape(libraryId.toStdString());
+    Node n = libraryShape(libraryId);
     const Ray ray = rayAt(screen);
     Vec3 point;
     double surface = 0;
@@ -1101,7 +1102,7 @@ Node Viewport::ghostAt(const QString& libraryId, const QPointF& screen) const
 
 void Viewport::addShape(const QString& libraryId)
 {
-    Node n = makeShape(libraryId.toStdString());
+    Node n = libraryShape(libraryId);
     Vec3 at{snapped(camera_.target.x), snapped(camera_.target.y), n.size.z / 2};
     // Step aside so repeated clicks do not stack objects on each other.
     auto occupied = [&] {

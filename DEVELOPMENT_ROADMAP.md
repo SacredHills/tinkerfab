@@ -55,7 +55,8 @@ has tried this and agrees.
 - [ ] Sketcher and constraints (needs a constraint solver; evaluate licences)
 - [ ] Extrude, revolve, sweep, loft, fillet, chamfer, shell, draft, patterns
 - [ ] Workplanes
-- [ ] Mechanical, architectural and text shapes
+- [~] Text shapes (single line, installed fonts); no mechanical or architectural
+      shapes yet
 
 ## Phase 6: Parametric history
 - [ ] Feature history, editing, suppression, dependency-aware recompute

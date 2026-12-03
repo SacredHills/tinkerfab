@@ -53,6 +53,7 @@ add_library(tfapp STATIC
   src/app/ObjectTree.cpp
   src/app/Icons.cpp
   src/app/Theme.cpp
+  src/app/TextShape.cpp
 )
 set_target_properties(tfapp PROPERTIES AUTOMOC ON)
 target_link_libraries(tfapp PUBLIC tfcore Qt6::Core Qt6::Gui Qt6::Widgets

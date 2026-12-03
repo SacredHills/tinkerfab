@@ -18,6 +18,9 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QApplication>
+#include <QFontComboBox>
+#include "app/TextShape.h"
 
 namespace tf {
 
@@ -119,6 +122,35 @@ PropertiesPanel::PropertiesPanel(Document& doc, Viewport& viewport, QWidget* par
             edit([&](Node& n) { n.name = text; });
     });
 
+    textBox_ = new QGroupBox("Text");
+    auto* textForm = new QFormLayout(textBox_);
+    text_ = new QLineEdit;
+    text_->setObjectName("text");
+    text_->setMaxLength(kMaxTextLength);
+    font_ = new QFontComboBox;
+    font_->setObjectName("font");
+    font_->setEditable(false);
+    font_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    font_->setMinimumContentsLength(10);
+    bold_ = new QCheckBox("Bold");
+    bold_->setObjectName("bold");
+    letterSize_ = spinBox("letterSize");
+    textForm->addRow("Words", text_);
+    textForm->addRow("Letter size", letterSize_);
+    connect(letterSize_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        const double mm = v * millimetersPer(doc_.units);
+        edit([=](Node& n) {
+            if (!n.text.empty())
+                setLetterSize(n, mm);
+        });
+    });
+    textForm->addRow("Font", font_);
+    textForm->addRow(bold_);
+    single->addWidget(textBox_);
+    connect(text_, &QLineEdit::editingFinished, this, &PropertiesPanel::applyText);
+    connect(font_, &QFontComboBox::currentFontChanged, this, &PropertiesPanel::applyText);
+    connect(bold_, &QCheckBox::toggled, this, &PropertiesPanel::applyText);
+
     auto section = [&](const char* title, const std::array<const char*, 3>& labels,
                        const std::array<const char*, 3>& names, QDoubleSpinBox** boxes) {
         auto* box = new QGroupBox(title);
@@ -201,6 +233,24 @@ void PropertiesPanel::edit(const std::function<void(Node&)>& change)
     }
 }
 
+void PropertiesPanel::applyText()
+{
+    if (refreshing_ || viewport_.selection().size() != 1)
+        return;
+    const NodePtr n = doc_.find(*viewport_.selection().begin());
+    if (!n || n->text.empty())
+        return;
+    const QString words = text_->text();
+    const QString family = font_->currentFont().family();
+    const bool bold = bold_->isChecked();
+    if (words.trimmed().toStdString() == n->text && family.toStdString() == n->font &&
+        bold == n->bold)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    edit([&](Node& node) { setText(node, words, family, bold); });
+    QApplication::restoreOverrideCursor();
+}
+
 void PropertiesPanel::chooseColor(const QColor& c)
 {
     edit([&](Node& n) {
@@ -257,6 +307,17 @@ void PropertiesPanel::refresh()
         extras_->setRowVisible(sides_, n->kind == ShapeKind::Polygon ||
                                            n->kind == ShapeKind::Pyramid);
         locked_->setChecked(n->locked);
+        textBox_->setVisible(!n->text.empty());
+        if (!n->text.empty()) {
+            const QSignalBlocker blockText(text_), blockFont(font_), blockBold(bold_);
+            text_->setText(QString::fromStdString(n->text));
+            letterSize_->setSuffix(QString(" %1").arg(unitSuffix(doc_.units)));
+            letterSize_->setRange(0.001, 1e5);
+            letterSize_->setValue(letterSize(*n) / millimetersPer(doc_.units));
+            font_->setCurrentFont(QFont(QString::fromStdString(n->font)));
+            bold_->setChecked(n->bold);
+            textBox_->setEnabled(!n->locked);
+        }
     }
     refreshing_ = false;
 }
