@@ -78,7 +78,16 @@ TEST(Primitives, UnevenProportionsStillFillTheRequestedSize)
 TEST(Primitives, StretchedSphereIsATrueEllipsoid)
 {
     const Node n = shape("sphere", {}, {30, 18, 12});
-    EXPECT_NEAR(volume(localShape(n)), 4.0 / 3 * kPi * 15 * 9 * 6, 0.05);
+    // Every surface point satisfies the ellipsoid equation.
+    const Mesh& mesh = localMesh(n);
+    for (size_t i = 0; i < mesh.positions.size(); i += 3) {
+        const double x = mesh.positions[i] / 15, y = mesh.positions[i + 1] / 9,
+                     z = mesh.positions[i + 2] / 6;
+        ASSERT_NEAR(x * x + y * y + z * z, 1.0, 1e-4);
+    }
+    // OCCT integrates free-form volumes approximately, hence the 0.1% margin.
+    const double expected = 4.0 / 3 * kPi * 15 * 9 * 6;
+    EXPECT_NEAR(volume(localShape(n)), expected, expected * 1e-3);
 }
 
 TEST(Primitives, ExactVolumes)

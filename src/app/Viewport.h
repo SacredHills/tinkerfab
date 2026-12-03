@@ -53,6 +53,8 @@ public:
     // Add a library shape at the centre of the view.
     void addShape(const QString& libraryId);
     void showMessage(const QString& text);
+    // False if OpenGL 3.3 is unavailable and the fallback message is shown.
+    bool renderingAvailable() const { return gpu_ != nullptr; }
 
     QPointF project(const Vec3& world) const;
     std::vector<Handle> handles() const;

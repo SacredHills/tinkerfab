@@ -284,6 +284,10 @@ TEST_F(Ui, ViewportRendersTheSceneWithOpenGL)
     const QImage empty = view().grabFramebuffer();
     addCube();
     const QImage image = view().grabFramebuffer();
+    // Only machines declared to lack a GPU (Windows CI) may skip this.
+    if (!view().renderingAvailable() && qEnvironmentVariableIsSet("TINKERFAB_ALLOW_NO_GL"))
+        GTEST_SKIP() << "OpenGL 3.3 is not available on this machine";
+    ASSERT_TRUE(view().renderingAvailable());
     ASSERT_FALSE(image.isNull());
     const QPointF at = view().project({3, 3, 20}) * image.devicePixelRatio();
     const QColor pixel = image.pixelColor(at.toPoint());

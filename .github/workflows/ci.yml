@@ -45,4 +45,8 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
+      # GitHub's Windows machines only offer OpenGL 3.0, so the render test is
+      # skipped there. Windows 3D rendering is therefore not covered by CI.
+      - if: runner.os == 'Windows'
+        run: echo "TINKERFAB_ALLOW_NO_GL=1" >> "$GITHUB_ENV"
       - run: ctest --test-dir build --output-on-failure
