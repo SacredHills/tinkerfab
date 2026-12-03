@@ -64,6 +64,14 @@ QIcon toolIcon(const QString& name)
         a.addRect(3, 3, 12, 12);
         b.addEllipse(8, 8, 13, 13);
         p.drawPath(a.united(b));
+    } else if (name == "groupKeep") {
+        p.setBrush(QColor(32, 132, 255, 90));
+        p.drawRect(QRectF(5, 5, 8, 8));
+        p.setBrush(QColor(255, 160, 60, 150));
+        p.drawEllipse(QRectF(11, 11, 9, 9));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(ink, 1.3, Qt::DashLine));
+        p.drawRect(QRectF(2, 2, 20, 20));
     } else if (name == "ungroup") {
         p.drawRect(QRectF(3, 3, 9, 9));
         p.drawEllipse(QRectF(12, 12, 9, 9));

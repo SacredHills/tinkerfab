@@ -239,6 +239,10 @@ void MainWindow::createActions()
 
     auto* groupAction = make("group", "Group", "group", K("Ctrl+G"),
                              [this] { groupSelection(GroupOp::Combine); });
+    auto* keepAction = make("groupKeep", "Group, keep colors", "groupKeep", K("Ctrl+Alt+G"),
+                            [this] { groupSelection(GroupOp::Keep); });
+    keepAction->setToolTip("Group, keep colors (Ctrl+Alt+G): move parts as one without "
+                           "welding them");
     auto* ungroupAction = make("ungroup", "Ungroup", "ungroup", K("Ctrl+Shift+G"),
                                [this] { ungroupSelection(); });
     auto* intersectAction = make("intersect", "Keep only the overlap", nullptr, K(),
@@ -342,7 +346,7 @@ void MainWindow::createActions()
     edit->addSeparator();
     edit->addActions({copyAction, pasteAction, duplicateAction, deleteAction, selectAll});
     edit->addSeparator();
-    edit->addActions({groupAction, ungroupAction, intersectAction, splitAction});
+    edit->addActions({groupAction, keepAction, ungroupAction, intersectAction, splitAction});
     edit->addMenu(alignMenu);
     edit->addMenu(mirrorMenu);
     edit->addAction(floorAction);
@@ -390,7 +394,9 @@ void MainWindow::createActions()
             "screws and nuts, sketching, clay sculpting\n\n"
             "Split: select, press the Split button or Ctrl+K, choose where to cut\n\n"
             "AI menu: let an AI app such as Claude Desktop build in this window.\n\n"
-            "Make a hole: select an object, press Hole, then Group it with a solid.");
+            "Make a hole: select an object, press Hole, then Group it with a solid.\n\n"
+            "Group welds parts into one solid. Group, keep colors (Ctrl+Alt+G) only holds "
+            "them together.");
     });
 
     auto* bar = addToolBar("Main");
@@ -403,7 +409,7 @@ void MainWindow::createActions()
     bar->addSeparator();
     bar->addActions({copyAction, pasteAction, duplicateAction, deleteAction});
     bar->addSeparator();
-    bar->addActions({groupAction, ungroupAction, splitAction});
+    bar->addActions({groupAction, keepAction, ungroupAction, splitAction});
     bar->addAction(measureAction);
     auto menuButton = [bar](QMenu* menu) {
         bar->addAction(menu->menuAction());
@@ -467,6 +473,7 @@ void MainWindow::updateActions()
         enable(name, count > 0);
     enable("paste", !clipboard_.empty());
     enable("group", count > 1);
+    enable("groupKeep", count > 1);
     enable("split", count > 0);
     enable("intersect", count > 1);
     enable("align", count > 1);
@@ -520,6 +527,12 @@ void MainWindow::groupSelection(GroupOp op)
     });
     if (grouping_)
         return;
+    // Group still works on very detailed parts (sculpted clay, big imports):
+    // they are kept together instead of welded.
+    const bool fallBack =
+        op == GroupOp::Combine && doc_.mustKeepParts(viewport_->selection());
+    if (fallBack)
+        op = GroupOp::Keep;
     auto pending = std::make_shared<PendingGroup>();
     Status s = doc_.planGroup(viewport_->selection(), op, *pending);
     if (!s)
@@ -535,8 +548,12 @@ void MainWindow::groupSelection(GroupOp op)
     if (s)
         s = doc_.commitGroup(*pending, &id);
     report(s);
-    if (s)
+    if (s) {
         viewport_->setSelection({id});
+        if (fallBack)
+            viewport_->showMessage("Grouped, but not welded: some parts are too detailed. "
+                                   "Each part keeps its shape and color.");
+    }
 }
 
 void MainWindow::splitSelection(int axis, double at)

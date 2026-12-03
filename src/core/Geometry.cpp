@@ -409,9 +409,11 @@ void checkCombinable(const Node& n)
     if (n.kind != ShapeKind::Imported || !n.model->isMesh())
         return;
     if (!n.model->watertight)
-        throw GeometryError("\"" + n.name + "\" is a mesh with gaps, so it cannot be combined.");
+        throw GeometryError("\"" + n.name + "\" is a mesh with gaps, so it cannot be welded or "
+                            "cut. \"Group, keep colors\" still works without holes.");
     if (n.model->triangles.size() / 3 > kMaxBooleanTriangles)
-        throw GeometryError("\"" + n.name + "\" has too many triangles to combine (limit 50,000).");
+        throw GeometryError("\"" + n.name + "\" has too many triangles to weld or cut (limit "
+                            "50,000). \"Group, keep colors\" still works without holes.");
 }
 
 TopoDS_Shape buildGroup(const Node& n)
@@ -419,10 +421,17 @@ TopoDS_Shape buildGroup(const Node& n)
     if (n.children.empty())
         throw GeometryError("A group needs at least one object.");
     std::vector<TopoDS_Shape> solids, holes;
+    // A member that keeps its parts is welded part by part.
+    for (const auto& c : n.children) {
+        if (c->keepsParts() && n.op == GroupOp::Intersect)
+            throw GeometryError("Ungroup \"" + c->name + "\" first.");
+        forEachPart(*c, [](const Node& part, const Affine&, bool) { checkCombinable(part); });
+    }
     for (const auto& c : n.children)
-        checkCombinable(*c);
-    for (const auto& c : n.children)
-        (c->hole && n.op == GroupOp::Combine ? holes : solids).push_back(worldShape(*c));
+        forEachPart(*c, [&](const Node& part, const Affine& outer, bool hole) {
+            (hole && n.op == GroupOp::Combine ? holes : solids)
+                .push_back(applyAffine(worldShape(part), outer));
+        });
     if (solids.empty()) // a group made only of holes acts as one bigger hole
         solids.swap(holes);
 
@@ -450,6 +459,42 @@ TopoDS_Shape buildGroup(const Node& n)
     return result;
 }
 
+} // namespace
+
+const Mesh& localMesh(const Node& node); // defined below
+
+namespace {
+
+// The parts' display meshes in one, for picking, measuring and handles.
+Mesh partsMesh(const Node& group)
+{
+    Mesh out;
+    out.serial = nextMeshSerial();
+    for (const auto& child : group.children) {
+        const Mesh& part = localMesh(*child);
+        const Affine place = child->transform();
+        const Mat3 inverse = place.linear.inverse();
+        for (size_t i = 0; i < part.positions.size(); i += 3) {
+            const Vec3 p = place.apply(
+                {part.positions[i], part.positions[i + 1], part.positions[i + 2]});
+            const Vec3 q{part.normals[i], part.normals[i + 1], part.normals[i + 2]};
+            const Vec3 normal = normalized(
+                {dot(inverse.column(0), q), dot(inverse.column(1), q), dot(inverse.column(2), q)});
+            for (int k = 0; k < 3; ++k) {
+                out.positions.push_back(float(p[k]));
+                out.normals.push_back(float(normal[k]));
+            }
+            out.bounds.add(p);
+        }
+        for (size_t i = 0; i < part.edges.size(); i += 3) {
+            const Vec3 p = place.apply({part.edges[i], part.edges[i + 1], part.edges[i + 2]});
+            for (int k = 0; k < 3; ++k)
+                out.edges.push_back(float(p[k]));
+        }
+    }
+    return out;
+}
+
 GeometryCache& cacheFor(const Node& n)
 {
     std::ostringstream os;
@@ -468,6 +513,14 @@ GeometryCache& cacheFor(const Node& n)
                 throw GeometryError("Sizes must be between 0.01 mm and 100 000 mm.");
         cache->bounds.add(n.size * -0.5);
         cache->bounds.add(n.size * 0.5);
+        n.cache = cache;
+        return *n.cache;
+    }
+    if (n.keepsParts()) { // no kernel work; the B-Rep is only built when asked for
+        if (n.children.empty())
+            throw GeometryError("A group needs at least one object.");
+        cache->mesh = partsMesh(n);
+        cache->bounds = cache->mesh->bounds;
         n.cache = cache;
         return *n.cache;
     }
@@ -640,8 +693,12 @@ TopoDS_Compound exportCompound(const std::vector<NodePtr>& nodes)
     for (const auto& n : nodes) {
         if (!n->visible || n->hole)
             continue;
-        builder.Add(compound, worldShape(*n));
-        ++count;
+        forEachPart(*n, [&](const Node& part, const Affine& outer, bool hole) {
+            if (hole)
+                return;
+            builder.Add(compound, applyAffine(worldShape(part), outer));
+            ++count;
+        });
     }
     if (count == 0)
         throw GeometryError("There is nothing to export. Holes and hidden objects are skipped.");
@@ -659,9 +716,18 @@ std::string utf8(const std::filesystem::path& p)
 const TopoDS_Shape& localShape(const Node& node)
 {
     GeometryCache& c = cacheFor(node);
-    if (c.shape.IsNull() && node.kind == ShapeKind::Imported) {
+    if (c.shape.IsNull() && (node.kind == ShapeKind::Imported || node.keepsParts())) {
         try {
-            c.shape = buildImported(node);
+            if (node.keepsParts()) {
+                BRep_Builder builder;
+                TopoDS_Compound compound;
+                builder.MakeCompound(compound);
+                for (const auto& child : node.children)
+                    builder.Add(compound, worldShape(*child));
+                c.shape = compound;
+            } else {
+                c.shape = buildImported(node);
+            }
         } catch (const Standard_Failure&) {
             throw GeometryError("The geometry kernel could not build this shape.");
         }
@@ -674,6 +740,8 @@ std::optional<std::pair<Node, Node>> splitNode(const Node& node, int axis, doubl
     const Bounds bounds = worldBounds(node);
     if (at <= bounds.min[axis] + kMinSize || at >= bounds.max[axis] - kMinSize)
         return std::nullopt;
+    if (node.keepsParts())
+        throw GeometryError("Ungroup \"" + node.name + "\" before cutting it.");
     checkCombinable(node);
     try {
         const TopoDS_Shape whole = worldShape(node);
@@ -717,6 +785,17 @@ void centreGroup(Node& group)
 {
     const GeometryCache& built = cacheFor(group);
     const Vec3 centre = built.bounds.center();
+    if (group.keepsParts()) {
+        for (auto& child : group.children) {
+            auto moved = std::make_shared<Node>(*child);
+            moved->position = moved->position - centre;
+            child = moved;
+        }
+        group.position = centre;
+        group.cache.reset();
+        cacheFor(group);
+        return;
+    }
     auto cache = std::make_shared<GeometryCache>();
     gp_Trsf move;
     move.SetTranslation(gp_Vec(-centre.x, -centre.y, -centre.z));
@@ -1013,7 +1092,7 @@ Bounds worldBounds(const Node& node)
 
     // Imports are measured from their triangles (the B-Rep may not exist yet),
     // once per orientation because they can be very detailed.
-    if (node.kind == ShapeKind::Imported) {
+    if (node.kind == ShapeKind::Imported || node.keepsParts()) {
         if (!c.rotated || c.rotated->first.m != m.m) {
             Bounds turned;
             const Mesh& mesh = localMesh(node);
@@ -1080,6 +1159,35 @@ bool isValidSolid(const TopoDS_Shape& shape)
 {
     return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More() &&
            BRepCheck_Analyzer(shape, true, true).IsValid(); // parallel
+}
+
+namespace {
+void visitParts(const Node& node, const Affine& outer, bool hole, const PartVisitor& visit)
+{
+    if (!node.keepsParts())
+        return visit(node, outer, hole || node.hole);
+    const Affine inner = outer * node.transform();
+    for (const auto& child : node.children)
+        visitParts(*child, inner, hole || node.hole, visit);
+}
+} // namespace
+
+void forEachPart(const Node& node, const PartVisitor& visit)
+{
+    visitParts(node, {}, false, visit);
+}
+
+bool canWeld(const Node& node)
+{
+    if (node.keepsParts())
+        return std::all_of(node.children.begin(), node.children.end(),
+                           [](const auto& c) { return canWeld(*c); });
+    try {
+        checkCombinable(node);
+        return true;
+    } catch (const GeometryError&) {
+        return false;
+    }
 }
 
 std::optional<double> intersectRay(const Node& node, const Vec3& origin, const Vec3& dir)

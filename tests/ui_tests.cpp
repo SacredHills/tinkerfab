@@ -1,5 +1,6 @@
 #include "app/MainWindow.h"
 #include "app/TextShape.h"
+#include "core/Clay.h"
 #include "core/ProjectIO.h"
 #include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
@@ -315,6 +316,44 @@ TEST_F(Ui, LettersKeepTheirHolesAndCanBeEngraved)
     ASSERT_TRUE(deserializeProject(serializeProject(doc(), camera), loaded, camera));
     ASSERT_TRUE(loaded.ungroup(loaded.nodes().front()->id));
     EXPECT_EQ(loaded.nodes().back()->text, "BOB");
+}
+
+TEST_F(Ui, GroupKeepsDetailedColourfulPartsTogether)
+{
+    Node ball = makeShape("sphere");
+    Node clay = makeClayNode(blendClay({std::make_shared<Node>(ball)}, 0, 150));
+    clay.color = {0, 0, 1};
+    Node box = makeShape("cube");
+    box.position.x = 30;
+    box.color = {1, 0, 0};
+    const auto a = doc().add(clay), b = doc().add(box);
+    view().setView(StandardView::Top);
+    view().setSelection({a, b});
+    window.action("group")->trigger(); // too detailed to weld, so kept as parts
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    EXPECT_TRUE(doc().nodes()[0]->keepsParts());
+
+    view().setSelection({});
+    QApplication::processEvents();
+    const QImage image = view().grabFramebuffer();
+    if (!image.isNull() && !qEnvironmentVariableIsSet("TINKERFAB_ALLOW_NO_GL")) {
+        auto at = [&](const Vec3& p) {
+            const QPointF q = view().project(p) * image.devicePixelRatio();
+            return image.pixelColor(q.toPoint());
+        };
+        const QColor left = at({-4, 3, 19}), right = at({34, 3, 20});
+        EXPECT_GT(left.blue(), left.red() + 40);
+        EXPECT_GT(right.red(), right.blue() + 40);
+    }
+    // Clicking either part picks the whole group.
+    click(view().project({30, 0, 20}));
+    EXPECT_EQ(view().selection(), Document::Ids{doc().nodes()[0]->id});
+
+    window.action("ungroup")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 2u);
+    view().setSelection({doc().nodes()[0]->id, doc().nodes()[1]->id});
+    window.action("groupKeep")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 1u);
 }
 
 TEST_F(Ui, MeasuringCatchesCornersAndReadsTheDistance)

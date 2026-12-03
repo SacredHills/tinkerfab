@@ -40,6 +40,8 @@ has tried this and agrees.
 - [x] Versioned `.cadproj`, Save/Save As, backup copy
 - [x] Autosave every 30 s and crash recovery
 - [x] Object browser (visibility, lock, rename, move up/down)
+- [~] Grouping: welding is limited to meshes of 50,000 triangles; keep-colors
+      groups have no limit but cannot be split or shaped until ungrouped
 - [~] Project settings: units, snap step, camera
 - [~] Version migration: newer files are refused; no old versions exist to migrate
 - [~] Import/export: STL, OBJ, 3MF, STEP, SVG import; STL, 3MF, STEP

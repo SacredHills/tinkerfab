@@ -54,6 +54,9 @@ public:
     Status remove(const Ids& ids);
     std::vector<NodeId> duplicate(const Ids& ids, const Vec3& offset);
     Status group(const Ids& ids, GroupOp op, NodeId* result = nullptr);
+    // True if welding these cannot work but keeping them as parts can: a mesh
+    // is too detailed (or has gaps) and there is no hole that needs cutting.
+    bool mustKeepParts(const Ids& ids) const;
     // group() in three steps. Only build() may run off the main thread.
     Status planGroup(const Ids& ids, GroupOp op, PendingGroup& pending) const;
     static Status buildGroup(PendingGroup& pending);

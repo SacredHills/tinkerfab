@@ -338,7 +338,10 @@ struct StringWriter : pugi::xml_writer {
 
 } // namespace
 
-MeshData tessellate3d(const Node& node)
+namespace {
+// One object that is not a keep-parts group, placed by `outer` after its own
+// transform.
+MeshData tessellatePart(const Node& node, const Affine& outer)
 {
     MeshData out;
     std::map<std::array<long long, 3>, std::uint32_t> index;
@@ -359,7 +362,7 @@ MeshData tessellate3d(const Node& node)
     if (node.kind == ShapeKind::Imported && node.model->isMesh()) {
         // Already triangles: place them, no geometry kernel needed.
         const ImportedModel& m = *node.model;
-        const Affine place = node.transform();
+        const Affine place = outer * node.transform();
         const bool mirrored = place.linear.determinant() < 0;
         std::vector<std::uint32_t> mapped;
         for (std::size_t i = 0; i < m.vertices.size(); i += 3)
@@ -372,7 +375,8 @@ MeshData tessellate3d(const Node& node)
         return out;
     }
 
-    const TopoDS_Shape shape = BRepBuilderAPI_Copy(worldShape(node)).Shape();
+    const TopoDS_Shape shape =
+        BRepBuilderAPI_Copy(applyAffine(worldShape(node), outer)).Shape();
     BRepMesh_IncrementalMesh mesher(shape, 0.02, false, 0.15, false);
     for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
         const TopoDS_Face& face = TopoDS::Face(ex.Current());
@@ -394,6 +398,40 @@ MeshData tessellate3d(const Node& node)
             triangle(mapped[a - 1], mapped[b - 1], mapped[c - 1]);
         }
     }
+    return out;
+}
+
+// What an export writes: every visible solid, with the parts of a keep-parts
+// group listed one by one so each keeps its name and colour.
+struct Placed {
+    const Node* node;
+    Affine outer;
+};
+std::vector<Placed> exportable(const std::vector<NodePtr>& nodes)
+{
+    std::vector<Placed> out;
+    for (const auto& n : nodes)
+        if (n->visible && !n->hole)
+            forEachPart(*n, [&](const Node& part, const Affine& outer, bool hole) {
+                if (!hole)
+                    out.push_back({&part, outer});
+            });
+    return out;
+}
+} // namespace
+
+MeshData tessellate3d(const Node& node)
+{
+    MeshData out;
+    forEachPart(node, [&](const Node& part, const Affine& outer, bool hole) {
+        if (hole != node.hole) // a hole inside a solid group adds nothing
+            return;
+        const MeshData one = tessellatePart(part, outer);
+        const auto first = static_cast<std::uint32_t>(out.vertices.size() / 3);
+        out.vertices.insert(out.vertices.end(), one.vertices.begin(), one.vertices.end());
+        for (std::uint32_t i : one.triangles)
+            out.triangles.push_back(first + i);
+    });
     return out;
 }
 
@@ -451,10 +489,8 @@ void exportObj(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
     std::size_t first = 1; // OBJ counts vertices from one, across all objects
     int count = 0;
     try {
-        for (const auto& n : nodes) {
-            if (!n->visible || n->hole)
-                continue;
-            const MeshData mesh = tessellate3d(*n);
+        for (const auto& [n, outer] : exportable(nodes)) {
+            const MeshData mesh = tessellatePart(*n, outer);
             ++count;
             std::string name = n->name;
             for (char& c : name)
@@ -506,10 +542,8 @@ void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
 
     int count = 0;
     try {
-        for (const auto& n : nodes) {
-            if (!n->visible || n->hole)
-                continue;
-            const MeshData mesh = tessellate3d(*n);
+        for (const auto& [n, outer] : exportable(nodes)) {
+            const MeshData mesh = tessellatePart(*n, outer);
             auto base = materials.append_child("base");
             base.append_attribute("name") = n->name.c_str();
             base.append_attribute("displaycolor") = colourText(n->color).c_str();

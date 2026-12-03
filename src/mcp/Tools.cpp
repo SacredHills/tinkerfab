@@ -116,9 +116,12 @@ Json build()
         tool("delete_objects", "Delete objects.", {{"ids", ids()}}, {"ids"}, Kind::Remove),
         tool("duplicate_objects", "Copy objects, offset from the originals.",
              {{"ids", ids()}, {"dx", number()}, {"dy", number()}, {"dz", number()}}, {"ids"}),
-        tool("group_objects", "Make several objects one. combine: join the solids and cut away "
-             "the holes. intersect: keep only the overlap.",
-             {{"ids", ids()}, {"operation", choice({"combine", "intersect"})}}, {"ids"}),
+        tool("group_objects", "Make several objects one. combine: weld the solids into one color "
+             "and cut away the holes. intersect: keep only the overlap. keep: only hold them "
+             "together, each part keeping its color and detail (use for characters and "
+             "multi-color models; combine falls back to this for very detailed meshes with no "
+             "holes).",
+             {{"ids", ids()}, {"operation", choice({"combine", "intersect", "keep"})}}, {"ids"}),
         tool("ungroup_object", "Take a group apart.", {{"id", integer()}}, {"id"}),
         tool("align_objects", "Line objects up along an axis.",
              {{"ids", ids()}, {"axis", axis}, {"to", choice({"min", "center", "max"})}},

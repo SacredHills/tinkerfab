@@ -42,6 +42,11 @@ struct Affine {
     Vec3 translation;
     Vec3 apply(const Vec3& p) const { return linear * p + translation; }
     Affine inverse() const;
+    // This transform after `inner`.
+    Affine operator*(const Affine& inner) const
+    {
+        return {linear * inner.linear, apply(inner.translation)};
+    }
 };
 
 struct Bounds {

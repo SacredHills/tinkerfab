@@ -66,6 +66,20 @@ std::shared_ptr<Node> detached(const Node& n)
     return copy;
 }
 
+// Painting a group that keeps its parts paints every part.
+void repaint(Node& group, const Color* color, const double* transparency)
+{
+    for (auto& child : group.children) {
+        auto copy = std::make_shared<Node>(*child);
+        if (color)
+            copy->color = *color;
+        if (transparency)
+            copy->transparency = *transparency;
+        repaint(*copy, color, transparency);
+        child = copy;
+    }
+}
+
 // Express parent∘child as a single node transform. Fails if that needs shear.
 bool compose(const Node& parent, Node& child)
 {
@@ -193,6 +207,10 @@ Status Document::edit(const Ids& ids, const std::function<void(Node&)>& change)
                 continue;
             auto copy = std::make_shared<Node>(*n);
             change(*copy);
+            if (copy->keepsParts() &&
+                !(copy->color == n->color && copy->transparency == n->transparency))
+                repaint(*copy, copy->color == n->color ? nullptr : &copy->color,
+                        copy->transparency == n->transparency ? nullptr : &copy->transparency);
             if (unchanged(*n, *copy))
                 continue;
             // A locked object only accepts unlock / visibility / rename changes.
@@ -247,6 +265,18 @@ Status Document::group(const Ids& ids, GroupOp op, NodeId* result)
     if (const Status s = buildGroup(pending); !s)
         return s;
     return commitGroup(pending, result);
+}
+
+bool Document::mustKeepParts(const Ids& ids) const
+{
+    bool tooMuch = false, holes = false;
+    for (const auto& n : nodes_) {
+        if (!ids.count(n->id))
+            continue;
+        tooMuch |= !canWeld(*n);
+        holes |= n->hole;
+    }
+    return tooMuch && !holes;
 }
 
 Status Document::planGroup(const Ids& ids, GroupOp op, PendingGroup& pending) const
@@ -420,7 +450,7 @@ Status Document::ungroup(NodeId id, std::vector<NodeId>* released)
             if (!compose(*g, *c))
                 return Status::fail("This group was stretched in a way that would distort its "
                                     "rotated parts. Undo the stretch, then ungroup.");
-            const Status status = guarded([&] { localShape(*c); });
+            const Status status = guarded([&] { validate(*c); });
             if (!status)
                 return status;
             ids.push_back(c->id);

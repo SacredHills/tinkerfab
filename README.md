@@ -14,6 +14,9 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Group (union with holes cut out), keep-only-overlap, ungroup
 - Align, space evenly, mirror, duplicate, copy/paste, lock, hide, rename
 - Undo/redo
+- Group welds shapes into one solid and cuts holes. Group, keep colors
+  (Ctrl+Alt+G) only holds them together, so a character keeps its colors and any
+  amount of detail; Group does this by itself when parts are too detailed to weld
 - Save and open `.cadproj` projects, with autosave, crash recovery and backups
 - Measure between any two points, and line objects up by dragging them
 - Text shapes in any installed font; change the words, font or letter size later,

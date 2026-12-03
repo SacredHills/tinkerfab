@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Node.h"
 
+#include <functional>
 #include <TopoDS_Shape.hxx>
 
 #include <filesystem>
@@ -78,6 +79,15 @@ TopoDS_Shape applyAffine(const TopoDS_Shape& shape, const Affine& a);
 Bounds exactBounds(const TopoDS_Shape& shape);
 double volume(const TopoDS_Shape& shape);
 bool isValidSolid(const TopoDS_Shape& shape);
+
+// The objects that make up `node` as drawn and exported: the node itself, or,
+// for a group that keeps its parts, each part. `outer` places the part's parent
+// in the node's parent space; `hole` is true if the part or any parent is one.
+using PartVisitor = std::function<void(const Node& part, const Affine& outer, bool hole)>;
+void forEachPart(const Node& node, const PartVisitor& visit);
+
+// False for meshes with gaps or too many triangles to weld or cut.
+bool canWeld(const Node& node);
 
 // Distance along the ray to the first triangle hit, if any (parent space).
 std::optional<double> intersectRay(const Node& node, const Vec3& origin, const Vec3& dir);

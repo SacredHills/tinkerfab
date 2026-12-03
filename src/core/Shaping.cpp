@@ -36,6 +36,8 @@ namespace {
 
 void requireExact(const Node& node)
 {
+    if (node.keepsParts())
+        throw GeometryError("Ungroup \"" + node.name + "\" first, then shape one part.");
     if (node.kind == ShapeKind::Imported && node.model && node.model->isMesh())
         throw GeometryError("This works on shapes made here and STEP files, not on triangle "
                             "meshes (STL, OBJ, 3MF, screws and nuts).");

@@ -1181,3 +1181,80 @@ TEST(Clay, CreaseCutsRidgeRaisesAndPinchGathers)
     EXPECT_LT(depth(raised, 20), -20.5) << "a ridge";
     EXPECT_NEAR(depth(pinched, 20), -20, 0.6) << "pinching does not raise or dig much";
 }
+
+TEST(Groups, KeepingPartsTakesAnyDetailAndLosesNothing)
+{
+    Document doc;
+    // A closed skin far above the welding limit, and a small red box beside it.
+    Node ball = makeShape("sphere");
+    ClayMesh skin = blendClay({std::make_shared<Node>(ball)}, 0, 150);
+    ASSERT_GT(skin.triangles.size() / 3, kMaxBooleanTriangles);
+    Node clay = makeClayNode(skin);
+    clay.color = {0.1f, 0.2f, 0.9f};
+    Node box = makeShape("cube");
+    box.position.x = 30;
+    box.color = {0.9f, 0.1f, 0.1f};
+    const NodeId a = doc.add(clay), b = doc.add(box);
+
+    EXPECT_TRUE(doc.mustKeepParts({a, b}));
+    EXPECT_FALSE(doc.group({a, b}, GroupOp::Combine));
+    NodeId g = 0;
+    const Status s = doc.group({a, b}, GroupOp::Keep, &g);
+    ASSERT_TRUE(s) << s.message;
+    NodePtr group = doc.find(g);
+    EXPECT_EQ(group->children.size(), 2u);
+    EXPECT_NEAR(worldBounds(*group).max.x, 40, 0.1);
+    EXPECT_NEAR(worldBounds(*group).min.x, -10, 0.5);
+    EXPECT_TRUE(intersectRay(*group, {30, 0, 100}, {0, 0, -1}));
+    EXPECT_FALSE(intersectRay(*group, {15, 0, 100}, {0, 0, -1}));
+
+    // Move, turn and stretch it as one; every part follows.
+    ASSERT_TRUE(doc.edit({g}, [](Node& n) {
+        n.position.x += 100;
+        n.rotation.z = 90;
+    }));
+    EXPECT_NEAR(worldBounds(*doc.find(g)).size().y, 50, 0.6);
+
+    const auto dir = std::filesystem::temp_directory_path() / "tinkerfab_keep";
+    std::filesystem::create_directories(dir);
+    exportObj(doc.nodes(), dir / "kept.obj");
+    std::ifstream mtl(dir / "kept.mtl");
+    const std::string colours{std::istreambuf_iterator<char>(mtl), {}};
+    EXPECT_NE(colours.find("newmtl colour2"), std::string::npos);
+    EXPECT_NO_THROW(export3mf(doc.nodes(), dir / "kept.3mf"));
+    EXPECT_NO_THROW(exportStl({std::make_shared<Node>(box)}, dir / "box.stl", false));
+
+    CameraState camera;
+    ASSERT_TRUE(saveProject(doc, camera, dir / "kept.cadproj"));
+    Document again;
+    ASSERT_TRUE(loadProject(dir / "kept.cadproj", again, camera));
+    ASSERT_EQ(again.nodes().size(), 1u);
+    EXPECT_TRUE(again.nodes()[0]->keepsParts());
+
+    // Painting the group paints its parts; ungrouping gives them back.
+    ASSERT_TRUE(doc.edit({g}, [](Node& n) { n.color = {0, 1, 0}; }));
+    std::vector<NodeId> released;
+    ASSERT_TRUE(doc.ungroup(g, &released));
+    ASSERT_EQ(released.size(), 2u);
+    for (NodeId id : released)
+        EXPECT_EQ(doc.find(id)->color, (Color{0, 1, 0}));
+    EXPECT_NEAR(worldBounds(*doc.find(released[1])).center().y -
+                    worldBounds(*doc.find(released[0])).center().y,
+                30, 0.1);
+}
+
+TEST(Groups, AKeptGroupCanStillBeWeldedWhenItsPartsAllow)
+{
+    Document doc;
+    Node a = makeShape("cube"), b = makeShape("cube");
+    b.position.x = 10;
+    Node hole = makeShape("cube");
+    hole.hole = true;
+    hole.position.x = -10;
+    NodeId kept = 0, welded = 0;
+    ASSERT_TRUE(doc.group({doc.add(a), doc.add(b)}, GroupOp::Keep, &kept));
+    const NodeId cutter = doc.add(hole);
+    EXPECT_FALSE(doc.mustKeepParts({kept, cutter}));
+    ASSERT_TRUE(doc.group({kept, cutter}, GroupOp::Combine, &welded));
+    EXPECT_NEAR(volume(localShape(*doc.find(welded))), 12000 - 4000, 1e-3);
+}

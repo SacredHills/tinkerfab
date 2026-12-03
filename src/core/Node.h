@@ -12,7 +12,9 @@ namespace tf {
 using NodeId = std::uint64_t;
 
 enum class ShapeKind { Box, Sphere, Cylinder, Cone, Torus, Wedge, Pyramid, Roof, Tube, Polygon, Group, Imported };
-enum class GroupOp { Combine, Intersect }; // Combine = union of solids minus union of holes
+// Combine = union of solids minus union of holes. Keep = the parts only travel
+// together: nothing is welded, so any amount of detail and every colour stays.
+enum class GroupOp { Combine, Intersect, Keep };
 
 struct Color {
     float r = 0.8f, g = 0.3f, b = 0.2f;
@@ -62,6 +64,7 @@ struct Node {
     mutable std::shared_ptr<GeometryCache> cache;
 
     bool isGroup() const { return kind == ShapeKind::Group; }
+    bool keepsParts() const { return isGroup() && op == GroupOp::Keep; }
     Affine transform() const; // local geometry -> parent space
 };
 

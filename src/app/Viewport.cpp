@@ -1770,8 +1770,7 @@ void Viewport::drawScene()
         return *slot;
     };
 
-    auto modelOf = [](const Node& n) {
-        const Affine a = n.transform();
+    auto matrix = [](const Affine& a) {
         const auto& m = a.linear.m;
         return QMatrix4x4(float(m[0][0]), float(m[0][1]), float(m[0][2]), float(a.translation.x),
                           float(m[1][0]), float(m[1][1]), float(m[1][2]), float(a.translation.y),
@@ -1815,21 +1814,24 @@ void Viewport::drawScene()
             g.sculpt.faces.release();
             return;
         }
-        Gpu::Buffers& b = buffers(n);
-        const QColor color = n.hole ? QColor(150, 160, 175, int(120 * alpha))
-                                    : QColor::fromRgbF(n.color.r, n.color.g, n.color.b,
-                                                       float(1 - n.transparency) * alpha);
-        uniforms(modelOf(n), color, n.hole ? 2 : 1);
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(1, 1);
-        b.faces.bind();
-        glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
-        b.faces.release();
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        uniforms(modelOf(n), QColor(30, 36, 48, n.hole ? 130 : 70), 0);
-        b.edges.bind();
-        glDrawArrays(GL_LINES, 0, b.edgeCount);
-        b.edges.release();
+        forEachPart(n, [&](const Node& part, const Affine& outer, bool hole) {
+            Gpu::Buffers& b = buffers(part);
+            const QMatrix4x4 model = matrix(outer * part.transform());
+            const QColor color = hole ? QColor(150, 160, 175, int(120 * alpha))
+                                      : QColor::fromRgbF(part.color.r, part.color.g, part.color.b,
+                                                         float(1 - part.transparency) * alpha);
+            uniforms(model, color, hole ? 2 : 1);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1, 1);
+            b.faces.bind();
+            glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+            b.faces.release();
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            uniforms(model, QColor(30, 36, 48, hole ? 130 : 70), 0);
+            b.edges.bind();
+            glDrawArrays(GL_LINES, 0, b.edgeCount);
+            b.edges.release();
+        });
     };
 
     auto isOpaque = [](const Node& n) { return !n.hole && n.transparency <= 0; };
@@ -1850,15 +1852,21 @@ void Viewport::drawScene()
         const auto n = doc_.find(id);
         if (!n || !n->visible || isSculpted(*n))
             continue;
-        Gpu::Buffers& b = buffers(*n);
-        b.faces.bind();
+        auto silhouette = [&] {
+            forEachPart(*n, [&](const Node& part, const Affine& outer, bool) {
+                Gpu::Buffers& b = buffers(part);
+                uniforms(matrix(outer * part.transform()), kAccent, 0);
+                b.faces.bind();
+                glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+                b.faces.release();
+            });
+        };
         glClear(GL_STENCIL_BUFFER_BIT);
         glEnable(GL_STENCIL_TEST);
         glStencilFunc(GL_ALWAYS, 1, 0xff);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        uniforms(modelOf(*n), kAccent, 0);
-        glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+        silhouette();
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glStencilFunc(GL_NOTEQUAL, 1, 0xff);
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
@@ -1866,11 +1874,10 @@ void Viewport::drawScene()
             const double a = i * kPi / 4;
             g.program.setUniformValue("offset", QVector2D(float(std::cos(a) * 4.4 / width()),
                                                           float(std::sin(a) * 4.4 / height())));
-            glDrawArrays(GL_TRIANGLES, 0, b.faceCount);
+            silhouette();
         }
         g.program.setUniformValue("offset", QVector2D(0, 0));
         glDisable(GL_STENCIL_TEST);
-        b.faces.release();
     }
 
     glDepthMask(GL_TRUE);

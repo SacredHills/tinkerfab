@@ -146,7 +146,9 @@ json write(const Node& n)
            {"visible", n.visible},
            {"locked", n.locked}};
     if (n.isGroup()) {
-        j["op"] = n.op == GroupOp::Intersect ? "intersect" : "combine";
+        j["op"] = n.op == GroupOp::Intersect ? "intersect"
+                  : n.op == GroupOp::Keep    ? "keep"
+                                             : "combine";
         for (const auto& c : n.children)
             j["children"].push_back(write(*c));
     } else {
@@ -198,7 +200,10 @@ std::shared_ptr<Node> read(const json& j, int depth)
     n->visible = j.value("visible", true);
     n->locked = j.value("locked", false);
     if (n->isGroup()) {
-        n->op = j.value("op", "combine") == "intersect" ? GroupOp::Intersect : GroupOp::Combine;
+        const std::string op = j.value("op", "combine");
+        n->op = op == "intersect" ? GroupOp::Intersect
+                : op == "keep"    ? GroupOp::Keep
+                                  : GroupOp::Combine;
         for (const auto& child : j.at("children"))
             n->children.push_back(read(child, depth + 1));
     } else {

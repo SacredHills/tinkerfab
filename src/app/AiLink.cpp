@@ -147,8 +147,10 @@ Json describe(const Node& n)
         j["locked"] = true;
     if (!n.visible)
         j["visible"] = false;
-    if (n.isGroup())
+    if (n.isGroup()) {
         j["parts"] = n.children.size();
+        j["welded"] = !n.keepsParts();
+    }
     if (!n.text.empty())
         j["text"] = n.text;
     return j;
@@ -440,11 +442,13 @@ struct Call {
 
     Json group() const
     {
-        const auto op = pick(a, "operation", {"combine", "intersect"}, 0) == 0
-                            ? GroupOp::Combine
-                            : GroupOp::Intersect;
+        const GroupOp ops[] = {GroupOp::Combine, GroupOp::Intersect, GroupOp::Keep};
+        GroupOp op = ops[pick(a, "operation", {"combine", "intersect", "keep"}, 0)];
+        const auto which = ids();
+        if (op == GroupOp::Combine && doc.mustKeepParts(which))
+            op = GroupOp::Keep;
         NodeId id = 0;
-        must(doc.group(ids(), op, &id));
+        must(doc.group(which, op, &id));
         return made({id});
     }
 
