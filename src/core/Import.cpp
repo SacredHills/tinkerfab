@@ -225,6 +225,9 @@ std::optional<Contour> contour(const NSVGpath& path)
     const gp_Pnt first = point(0);
     gp_Pnt last = first;
     int edges = 0;
+    // Rounding leaves ends a hair from the start, which would leave the wire
+    // open: treat anything that close as the start itself.
+    auto snap = [&](const gp_Pnt& p) { return p.Distance(first) < 1e-3 ? first : p; };
     auto line = [&](const gp_Pnt& to) {
         if (last.Distance(to) < 1e-3)
             return;
@@ -233,7 +236,7 @@ std::optional<Contour> contour(const NSVGpath& path)
         ++edges;
     };
     for (int i = 0; i + 3 < path.npts; i += 3) {
-        const gp_Pnt a = last, b = point(i + 1), c = point(i + 2), d = point(i + 3);
+        const gp_Pnt a = last, b = point(i + 1), c = point(i + 2), d = snap(point(i + 3));
         auto offLine = [&](const gp_Pnt& p) {
             const gp_Vec along(a, d), to(a, p);
             return along.Magnitude() < 1e-6 ? to.Magnitude()
