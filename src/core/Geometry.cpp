@@ -38,7 +38,6 @@
 #include <ShapeFix_Solid.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
-#include <StlAPI_Writer.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -57,6 +56,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 
@@ -661,6 +661,8 @@ Mesh stretchedUnitMesh(const Node& n)
 {
     constexpr double kUnit = 20;
     static std::map<std::pair<ShapeKind, int>, Mesh> units;
+    static std::mutex guard; // shapes are also built on background threads
+    const std::lock_guard lock(guard);
     const bool polygonal = n.kind == ShapeKind::Polygon || n.kind == ShapeKind::Pyramid;
     const auto key = std::make_pair(n.kind, polygonal ? n.sides : 0);
     auto it = units.find(key);
@@ -1221,18 +1223,18 @@ std::optional<double> intersectRay(const Node& node, const Vec3& origin, const V
     return best;
 }
 
-void exportStl(const std::vector<NodePtr>& nodes, const std::filesystem::path& path, bool ascii)
-{
-    const TopoDS_Compound compound = exportCompound(nodes);
-    BRepMesh_IncrementalMesh mesher(compound, 0.02, false, 0.15, false);
-    StlAPI_Writer writer;
-    writer.ASCIIMode() = ascii;
-    if (!writer.Write(compound, utf8(path).c_str()))
-        throw GeometryError("The STL file could not be written.");
-}
-
 void exportStep(const std::vector<NodePtr>& nodes, const std::filesystem::path& path)
 {
+    // STEP stores surfaces, so each triangle would become a CAD face of its
+    // own: far too slow, and no program would open the result happily.
+    for (const auto& n : nodes)
+        if (n->visible && !n->hole)
+            forEachPart(*n, [](const Node& part, const Affine&, bool hole) {
+                if (!hole && part.kind == ShapeKind::Imported && part.model->isMesh() &&
+                    part.model->triangles.size() / 3 > kMaxBooleanTriangles)
+                    throw GeometryError("\"" + part.name + "\" is too detailed for STEP. "
+                                        "Export as STL, 3MF or OBJ instead.");
+            });
     const TopoDS_Compound compound = exportCompound(nodes);
     // OCCT prints transfer statistics to stdout by default.
     Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_PrinterOStream));

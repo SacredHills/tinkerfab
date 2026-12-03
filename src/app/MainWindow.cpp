@@ -35,7 +35,9 @@
 #include <QUrl>
 #include "core/Import.h"
 #include "core/ThreeMf.h"
+#include <Standard_Failure.hxx>
 #include <QFileInfo>
+#include <QTemporaryDir>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -929,6 +931,52 @@ void MainWindow::dropEvent(QDropEvent* e)
     });
 }
 
+Status MainWindow::exportFile(const Document::Nodes& nodes, const QString& path, Format format,
+                              bool* cancelled)
+{
+    if (grouping_)
+        return Status::fail("Wait for the current job to finish.");
+    // Written beside the destination and moved into place when complete, so a
+    // cancelled or failed export leaves no half file and keeps any old one.
+    const QFileInfo target(path);
+    auto scratch = std::make_shared<QTemporaryDir>(target.absolutePath() + "/.export-XXXXXX");
+    if (!scratch->isValid())
+        return Status::fail("A file cannot be written in that folder.");
+    const auto temporary = toPath(scratch->filePath(target.fileName()));
+    auto work = [copies = Document::snapshot(nodes), scratch, temporary, format]() -> Status {
+        try {
+            switch (format) {
+            case Format::ThreeMf: export3mf(copies, temporary); break;
+            case Format::Obj: exportObj(copies, temporary); break;
+            case Format::Step: exportStep(copies, temporary); break;
+            default: exportStl(copies, temporary, format == Format::StlText); break;
+            }
+            return {};
+        } catch (const std::exception& e) {
+            return Status::fail(e.what());
+        } catch (const Standard_Failure&) {
+            return Status::fail("The geometry kernel could not export these shapes.");
+        }
+    };
+    Status status;
+    grouping_ = true;
+    const bool finished =
+        buildInBackground(std::move(work), "Export", "Saving the model…", status);
+    grouping_ = false;
+    if (cancelled)
+        *cancelled = !finished;
+    if (!finished || !status)
+        return status;
+    std::error_code error;
+    for (const QString& name : QDir(scratch->path()).entryList(QDir::Files)) { // OBJ has two
+        std::filesystem::rename(toPath(scratch->filePath(name)),
+                                toPath(target.absolutePath() + "/" + name), error);
+        if (error)
+            return Status::fail("The file could not be replaced. Is it open in another program?");
+    }
+    return {};
+}
+
 void MainWindow::exportDialog(bool selectionOnly)
 {
     Document::Nodes nodes;
@@ -953,25 +1001,23 @@ void MainWindow::exportDialog(bool selectionOnly)
     const bool is3mf = filter == threeMf;
     if (QFileInfo(path).suffix().isEmpty())
         path += isStep ? ".step" : is3mf ? ".3mf" : filter == obj ? ".obj" : ".stl";
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    try {
-        if (is3mf)
-            export3mf(nodes, toPath(path));
-        else if (filter == obj)
-            exportObj(nodes, toPath(path));
-        else if (isStep)
-            exportStep(nodes, toPath(path));
-        else
-            exportStl(nodes, toPath(path), filter == ascii);
-        QApplication::restoreOverrideCursor();
-        viewport_->showMessage(holes ? "Exported. Ungrouped holes were left out — group a hole "
-                                       "with a solid to cut it."
-                                     : "Exported " + QFileInfo(path).fileName());
-    } catch (const std::exception& e) {
-        QApplication::restoreOverrideCursor();
-        spdlog::error("export failed: {}", e.what());
-        QMessageBox::warning(this, "Could not export", QString::fromUtf8(e.what()));
+    const Format format = isStep ? Format::Step
+                          : is3mf ? Format::ThreeMf
+                          : filter == obj ? Format::Obj
+                          : filter == ascii ? Format::StlText
+                                            : Format::Stl;
+    bool cancelled = false;
+    const Status s = exportFile(nodes, path, format, &cancelled);
+    if (cancelled)
+        return viewport_->showMessage("Export cancelled. No file was written.");
+    if (!s) {
+        spdlog::error("export failed: {}", s.message);
+        QMessageBox::warning(this, "Could not export", QString::fromStdString(s.message));
+        return;
     }
+    viewport_->showMessage(holes ? "Exported. Ungrouped holes were left out — group a hole "
+                                   "with a solid to cut it."
+                                 : "Exported " + QFileInfo(path).fileName());
 }
 
 void MainWindow::autosave()

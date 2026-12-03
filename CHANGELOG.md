@@ -44,3 +44,6 @@ Intel) and an Ubuntu package built by CI.
   the window. Project files are now version 2.
 - New rotation controls: curved arrows in the plane they turn, a degree dial on
   hover and while dragging, and click-to-type angles.
+- Fixed: exporting sculpted or very detailed models as STL froze the app. STL is now
+  written straight from the triangles, and every export runs in the background
+  with a Cancel box. STEP now says no to very detailed meshes instead of hanging.

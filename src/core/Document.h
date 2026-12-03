@@ -44,6 +44,8 @@ public:
 
     const Nodes& nodes() const { return nodes_; }
     NodePtr find(NodeId id) const;
+    // Private copies of `nodes`, safe to hand to another thread.
+    static Nodes snapshot(const Nodes& nodes);
 
     Units units = Units::Millimeters;
     double snapStep = 1.0; // mm, 0 = off

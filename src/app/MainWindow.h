@@ -45,7 +45,12 @@ public:
     QAction* action(const QString& name) const;
 
     bool openFile(const QString& path);
-    // How long a group may take before the Cancel box appears.
+    enum class Format { Stl, StlText, ThreeMf, Obj, Step };
+    // Write `nodes` to `path` on another thread, showing a Cancel box if it is
+    // slow. A cancelled export writes nothing.
+    Status exportFile(const Document::Nodes& nodes, const QString& path, Format format,
+                      bool* cancelled = nullptr);
+    // How long a group or export may take before the Cancel box appears.
     int slowGroupDelayMs = 400;
     // Cut the selected objects with the plane `axis` = `at`.
     void splitSelection(int axis, double at);

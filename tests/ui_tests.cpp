@@ -18,6 +18,8 @@
 #include <QCheckBox>
 #include <QTabWidget>
 #include <QDockWidget>
+#include <QDir>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QPushButton>
 #include <QComboBox>
@@ -404,6 +406,29 @@ TEST_F(Ui, SmoothOutlineButtonShowsOnlyForSketchedShapes)
     EXPECT_GT(volume(worldShape(*doc().find(id))), before + 3);
     doc().undo();
     EXPECT_NEAR(volume(worldShape(*doc().find(id))), before, 1e-6);
+}
+
+TEST_F(Ui, ExportRunsInTheBackgroundAndReplacesTheFile)
+{
+    doc().add(makeShape("cube"));
+    doc().add(makeShape("sphere"));
+    QTemporaryDir dir;
+    for (auto [name, format] : {std::pair{"a.stl", MainWindow::Format::Stl},
+                                {"a.stl", MainWindow::Format::StlText}, // overwrite
+                                {"a.obj", MainWindow::Format::Obj},
+                                {"a.3mf", MainWindow::Format::ThreeMf},
+                                {"a.step", MainWindow::Format::Step}}) {
+        const Status s = window.exportFile(doc().nodes(), dir.filePath(name), format);
+        EXPECT_TRUE(s) << name << " " << s.message;
+        EXPECT_GT(QFileInfo(dir.filePath(name)).size(), 100) << name;
+    }
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath("a.mtl")));
+    // Nothing to export: say so and keep what is already there.
+    const auto before = QFileInfo(dir.filePath("a.stl")).size();
+    EXPECT_FALSE(window.exportFile({}, dir.filePath("a.stl"), MainWindow::Format::Stl));
+    EXPECT_EQ(QFileInfo(dir.filePath("a.stl")).size(), before);
+    // No scratch folders left behind.
+    EXPECT_TRUE(QDir(dir.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
 }
 
 TEST_F(Ui, MeasuringCatchesCornersAndReadsTheDistance)

@@ -144,6 +144,14 @@ NodePtr Document::find(NodeId id) const
     return nullptr;
 }
 
+Document::Nodes Document::snapshot(const Nodes& nodes)
+{
+    Nodes out;
+    for (const auto& n : nodes)
+        out.push_back(detached(*n));
+    return out;
+}
+
 std::shared_ptr<Node> Document::withFreshIds(const Node& n)
 {
     auto copy = std::make_shared<Node>(n);

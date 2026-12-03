@@ -1299,3 +1299,23 @@ TEST(Shaping, SmoothOutlineRoundsGentleCornersAndKeepsTheShapeInPlace)
     EXPECT_NEAR(volume(worldShape(smoothed(square))), 500, 0.1);
     EXPECT_THROW(smoothed(makeShape("cube")), GeometryError);
 }
+
+// Regression: saving a scene of sculpted models as STL froze the app.
+TEST(Export, DetailedSculptedModelsSaveQuickly)
+{
+    const auto ball = std::make_shared<Node>(shape("sphere", {0, 0, 0}, {60, 60, 60}));
+    const auto figure = std::make_shared<Node>(makeClayNode(blendClay({ball}, 0, 150)));
+    const std::size_t triangles = figure->model->triangles.size() / 3;
+    ASSERT_GT(triangles, kMaxBooleanTriangles);
+
+    TempDir dir;
+    const auto start = std::chrono::steady_clock::now();
+    exportStl({figure}, dir.path / "figure.stl", false);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_EQ(fs::file_size(dir.path / "figure.stl"), 84 + 50 * triangles);
+    const ImportResult back = importFile(dir.path / "figure.stl", {1.0, 3.0});
+    EXPECT_NEAR(back.node.size.x, figure->size.x, 0.01);
+    EXPECT_NEAR(back.node.size.z, figure->size.z, 0.01);
+
+    EXPECT_THROW(exportStep({figure}, dir.path / "figure.step"), GeometryError);
+}

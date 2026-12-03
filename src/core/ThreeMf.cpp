@@ -521,6 +521,63 @@ void exportObj(const std::vector<NodePtr>& nodes, const std::filesystem::path& p
     }
 }
 
+// Written straight from triangles: going through the geometry kernel froze the
+// app on detailed (sculpted or imported) models.
+void exportStl(const std::vector<NodePtr>& nodes, const std::filesystem::path& path, bool ascii)
+{
+    if (exportable(nodes).empty())
+        throw GeometryError("There is nothing to export. Holes and hidden objects are skipped.");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out)
+        throw GeometryError("The STL file could not be written.");
+    out.imbue(std::locale::classic());
+    out.precision(9);
+    std::uint32_t total = 0;
+    if (ascii) {
+        out << "solid tinkerfab\n";
+    } else {
+        char header[84] = "TinkerFab binary STL, millimetres"; // count filled in at the end
+        out.write(header, sizeof header);
+    }
+    try {
+        for (const auto& [n, outer] : exportable(nodes)) {
+            const MeshData mesh = tessellatePart(*n, outer);
+            for (std::size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+                float v[4][3]; // normal, then the corners
+                for (int c = 0; c < 3; ++c)
+                    std::memcpy(v[c + 1], &mesh.vertices[3 * mesh.triangles[t + c]], sizeof v[0]);
+                auto point = [&](int c) { return Vec3{v[c][0], v[c][1], v[c][2]}; };
+                const Vec3 normal = normalized(cross(point(2) - point(1), point(3) - point(1)));
+                for (int k = 0; k < 3; ++k)
+                    v[0][k] = float(normal[k]);
+                if (ascii) {
+                    out << "facet normal " << v[0][0] << ' ' << v[0][1] << ' ' << v[0][2]
+                        << "\n outer loop\n";
+                    for (int c = 1; c < 4; ++c)
+                        out << "  vertex " << v[c][0] << ' ' << v[c][1] << ' ' << v[c][2] << "\n";
+                    out << " endloop\nendfacet\n";
+                } else {
+                    const std::uint16_t attribute = 0;
+                    out.write(reinterpret_cast<const char*>(v), sizeof v);
+                    out.write(reinterpret_cast<const char*>(&attribute), sizeof attribute);
+                }
+                ++total;
+            }
+        }
+    } catch (const Standard_Failure&) {
+        throw GeometryError("The geometry kernel could not triangulate these shapes.");
+    }
+    if (ascii) {
+        out << "endsolid tinkerfab\n";
+    } else {
+        out.seekp(80); // every platform we build for is little-endian, as STL is
+        out.write(reinterpret_cast<const char*>(&total), sizeof total);
+    }
+    out.flush();
+    if (!out)
+        throw GeometryError("The STL file could not be written.");
+}
+
 void export3mf(const std::vector<NodePtr>& nodes, const std::filesystem::path& path)
 {
     pugi::xml_document doc;
