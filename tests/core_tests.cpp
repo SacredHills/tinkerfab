@@ -566,6 +566,9 @@ TEST(Import, SvgOutlinesAreExtrudedWithTheirHoles)
         {"<g fill='none' stroke='black'><rect width='40' height='20'/>"
          "<circle cx='20' cy='10' r='5'/></g>",
          ring},
+        // outlines that stop a hair short of their start, as exporters often write
+        {"<path d='M0 0H40V20H0L0.00001 0.00002Z'/>", 800},
+        {"<path d='M0 0H40V20H0L0 0.0004'/>", 800},
         // two overlapping shapes join into one
         {"<rect width='30' height='20'/><rect x='10' width='30' height='20'/>", 800},
         {"<g transform='scale(2)'><polygon points='0,0 20,0 0,10'/></g>", 400},
