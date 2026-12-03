@@ -8,6 +8,9 @@ gtest_discover_tests(core_tests DISCOVERY_MODE PRE_TEST)
 
 add_executable(ui_tests ui_tests.cpp)
 target_link_libraries(ui_tests PRIVATE tfapp GTest::gtest Qt6::Test)
+add_dependencies(ui_tests tinkerfab-mcp)
+target_compile_definitions(ui_tests PRIVATE
+  TINKERFAB_MCP_HELPER="$<TARGET_FILE:tinkerfab-mcp>")
 # UI tests need a display with OpenGL 3.3. On a headless Linux machine run
 # ctest through xvfb-run (see TESTING.md).
 gtest_discover_tests(ui_tests DISCOVERY_MODE PRE_TEST)

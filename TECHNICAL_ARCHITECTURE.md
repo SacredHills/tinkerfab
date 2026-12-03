@@ -51,6 +51,17 @@ them with a smooth minimum (holes subtract) and extracts a closed triangle surfa
 Brushes move vertices only; each stroke is one document edit. Clay is a mesh, so
 booleans and export treat it like an imported STL.
 
+## AI connection
+
+`src/mcp` is the Model Context Protocol server: JSON-RPC over stdio, both the
+`initialize` handshake revisions and the stateless 2026-07-28 revision, tools only.
+It is built into a separate console program, `tinkerfab-mcp`, which an AI app
+starts. Each tool call is forwarded as one JSON line over a `QLocalSocket` to
+`AiLink` in the running app, which carries it out on the UI thread through
+`Document`, so undo works. Calls are refused while the person is dragging or a
+dialog is open. Unlike the Group button, an AI boolean runs on the UI thread, so a
+heavy one freezes the window until done.
+
 ## Import
 
 `Import.cpp` reads STL/OBJ (own parsers), STEP (OCCT) and SVG (NanoSVG, then exact

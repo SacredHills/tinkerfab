@@ -28,6 +28,26 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
   threaded holes, sketch then extrude or spin
 - Clay sculpting (the Sculpt tab): blend shapes into one smooth skin and shape it with brushes
 - Export STL (binary or text), 3MF, OBJ and STEP
+- AI connection: AI apps that support MCP can build in the open window (below)
+
+## Let an AI build with you
+
+TinkerFab includes an [MCP](https://modelcontextprotocol.io/) server, so an AI app
+that supports MCP, such as Claude Desktop, can add, change and sculpt objects in
+the window you are looking at.
+
+1. In TinkerFab choose **AI > Connect an AI app…** and press **Add TinkerFab to
+   Claude Desktop** (or copy the setup text into another app's MCP settings).
+2. Quit the AI app completely and open it again.
+3. Tick **AI > Allow AI to connect**. It is off until you do, and is remembered.
+
+Then ask, for example, "build me a snowman in TinkerFab". Each AI change is one
+Undo step. Nothing listens on the network: the AI app starts `tinkerfab-mcp`, which
+talks to TinkerFab through a local pipe or socket for your user account only. The
+AI can see the model and screenshots of the 3D view, which it may send to its
+provider. It cannot open or import files, and it writes exports and project copies
+only as new files in `Documents/TinkerFab AI`. Any program running as you could use
+the connection while it is on.
 
 ## Download for Windows (64-bit)
 

@@ -10,7 +10,7 @@ endforeach()
 set(SOURCE "${CMAKE_CURRENT_LIST_DIR}/..")
 
 file(REMOVE_RECURSE "${OUT}")
-file(COPY "${BUILD}/tinkerfab.exe" DESTINATION "${OUT}")
+file(COPY "${BUILD}/tinkerfab.exe" "${BUILD}/tinkerfab-mcp.exe" DESTINATION "${OUT}")
 
 # Qt loads these at run time, so they are not visible as link dependencies.
 set(plugins "${PREFIX}/Library/lib/qt6/plugins")
@@ -21,7 +21,7 @@ file(WRITE "${OUT}/qt.conf" "[Paths]\nPrefix=.\nPlugins=.\n")
 
 file(GLOB_RECURSE modules "${OUT}/platforms/*.dll" "${OUT}/styles/*.dll")
 file(GET_RUNTIME_DEPENDENCIES
-  EXECUTABLES "${OUT}/tinkerfab.exe"
+  EXECUTABLES "${OUT}/tinkerfab.exe" "${OUT}/tinkerfab-mcp.exe"
   MODULES ${modules}
   DIRECTORIES "${PREFIX}/Library/bin" "${PREFIX}"
   RESOLVED_DEPENDENCIES_VAR resolved

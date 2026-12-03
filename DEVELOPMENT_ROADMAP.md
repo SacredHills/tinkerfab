@@ -68,6 +68,9 @@ has tried this and agrees.
 - [~] Text shapes (single line, installed fonts); no mechanical or architectural
       shapes yet
 
+- [~] AI connection over MCP (not yet tried with a real AI app; no import, and no
+      Cancel for a slow AI operation)
+
 ## Phase 6: Parametric history
 - [ ] Feature history, editing, suppression, dependency-aware recompute
       (today a group keeps its children, so ungrouping recovers the inputs)

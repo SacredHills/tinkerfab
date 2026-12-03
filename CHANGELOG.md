@@ -14,6 +14,8 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- AI connection (MCP): an AI app can build, edit and sculpt in the open window,
+  take screenshots and export. Off by default, local only, every change undoable.
 - Advanced tab: round or bevel chosen edges, hollow out, row/grid and circle
   patterns, screws, nuts and threaded holes, and sketches that extrude or spin.
 - Clay sculpting (its own tab beside Shapes): blend shapes into one skin, then pull, push, puff, smooth,

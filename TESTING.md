@@ -21,6 +21,10 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
 - `ui_tests`: drag-and-drop, selection, handles, typed values, units, holes and
   grouping, clipboard, object tree, project opening, autosave, one render check.
 
+The AI connection tests cover both protocol styles, the tools, the file limits and
+a round trip through the real helper program. It was also driven by hand with the
+official Python MCP client on Linux; it has not been tried with Claude Desktop.
+
 Configure with `-DTINKERFAB_BUILD_TESTS=OFF` to skip them.
 
 CI (`.github/workflows/ci.yml`) runs on Linux, Windows and macOS. The Windows

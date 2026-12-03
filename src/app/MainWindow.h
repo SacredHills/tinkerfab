@@ -8,6 +8,7 @@
 #include <future>
 
 class QAction;
+class QLabel;
 class QProgressDialog;
 class QComboBox;
 class QTabWidget;
@@ -16,6 +17,7 @@ class QMenu;
 namespace tf {
 
 class AdvancedPanel;
+class AiLink;
 class ObjectTree;
 class PropertiesPanel;
 class SculptPanel;
@@ -33,6 +35,9 @@ public:
     PropertiesPanel& properties() { return *properties_; }
     AdvancedPanel& advanced() { return *advanced_; }
     SculptPanel& sculptPanel() { return *sculpt_; }
+    AiLink& aiLink() { return *aiLink_; }
+    // Turn the AI connection on if it was left on.
+    void restoreAiLink();
     // Open the drawing window and add what is drawn.
     void sketch();
     ObjectTree& objectTree() { return *tree_; }
@@ -85,6 +90,8 @@ private:
     void dropToFloor();
 
     Document doc_;
+    AiLink* aiLink_ = nullptr;
+    QLabel* aiLabel_ = nullptr;
     QMenu* recentMenu_ = nullptr;
     std::vector<std::future<Status>> abandoned_; // cancelled work still finishing
     bool grouping_ = false;

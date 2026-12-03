@@ -1,0 +1,163 @@
+#include "app/AiSetup.h"
+
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QVBoxLayout>
+
+namespace tf {
+
+namespace {
+QJsonObject entry()
+{
+    return {{"command", QDir::toNativeSeparators(helperPath())}};
+}
+} // namespace
+
+QString helperPath()
+{
+#ifdef Q_OS_WIN
+    const char* const name = "tinkerfab-mcp.exe";
+#else
+    const char* const name = "tinkerfab-mcp";
+#endif
+    return QDir(QCoreApplication::applicationDirPath()).filePath(name);
+}
+
+QString setupText()
+{
+    const QJsonObject all{{"mcpServers", QJsonObject{{"tinkerfab", entry()}}}};
+    return QString::fromUtf8(QJsonDocument(all).toJson());
+}
+
+QStringList claudeConfigFiles()
+{
+    QStringList folders;
+#ifdef Q_OS_WIN
+    folders << qEnvironmentVariable("APPDATA") + "/Claude";
+    const QDir packages(qEnvironmentVariable("LOCALAPPDATA") + "/Packages");
+    for (const QString& p : packages.entryList({"Claude_*"}, QDir::Dirs))
+        folders << packages.filePath(p) + "/LocalCache/Roaming/Claude";
+#else
+    // ~/Library/Application Support on a Mac, ~/.config elsewhere.
+    folders << QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/Claude";
+#ifdef Q_OS_MACOS
+    folders << QDir::homePath() + "/Library/Application Support/Claude";
+#endif
+#endif
+    QStringList files;
+    for (const QString& folder : folders)
+        if (QFileInfo(folder).isDir())
+            files << QDir::cleanPath(folder + "/claude_desktop_config.json");
+    files.removeDuplicates();
+    return files;
+}
+
+Status addToConfig(const QString& path)
+{
+    const std::string shown = QDir::toNativeSeparators(path).toStdString();
+    QJsonObject all;
+    QByteArray before;
+    QFile file(path);
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly))
+            return Status::fail("Could not read " + shown);
+        before = file.readAll();
+        file.close();
+        if (!before.trimmed().isEmpty()) {
+            QJsonParseError error;
+            const QJsonDocument doc = QJsonDocument::fromJson(before, &error);
+            if (error.error != QJsonParseError::NoError || !doc.isObject())
+                return Status::fail(shown + " has a mistake in it, so it was left alone.");
+            all = doc.object();
+        }
+    }
+    if (all.contains("mcpServers") && !all.value("mcpServers").isObject())
+        return Status::fail(shown + " is not laid out as expected, so it was left alone.");
+    QJsonObject servers = all.value("mcpServers").toObject();
+    if (servers.value("tinkerfab").toObject() == entry())
+        return {};
+    servers.insert("tinkerfab", entry());
+    all.insert("mcpServers", servers);
+
+    if (!before.isEmpty()) {
+        QSaveFile backup(path + ".backup");
+        if (!backup.open(QIODevice::WriteOnly) || backup.write(before) != before.size() ||
+            !backup.commit())
+            return Status::fail("Could not keep a backup, so " + shown + " was left alone.");
+    }
+    QSaveFile out(path);
+    const QByteArray text = QJsonDocument(all).toJson();
+    if (!out.open(QIODevice::WriteOnly) || out.write(text) != text.size() || !out.commit())
+        return Status::fail("Could not write " + shown);
+    return {};
+}
+
+void showAiSetup(QWidget* parent)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Connect an AI app");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto note = [&](const QString& text) {
+        auto* l = new QLabel(text);
+        l->setWordWrap(true);
+        layout->addWidget(l);
+        return l;
+    };
+    note("<b>Claude Desktop</b><br>"
+         "1. Press the button below.<br>"
+         "2. Quit Claude Desktop completely and open it again.<br>"
+         "3. Keep TinkerFab open with <b>AI &gt; Allow AI to connect</b> ticked, then ask "
+         "for something, such as “build me a snowman in TinkerFab”.");
+    auto* add = new QPushButton("Add TinkerFab to Claude Desktop");
+    add->setObjectName("addToClaude");
+    layout->addWidget(add);
+    auto* result = note("");
+    result->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    note("<b>Other AI apps</b> that support MCP: add this to their MCP settings.");
+    auto* text = new QPlainTextEdit(setupText());
+    text->setReadOnly(true);
+    text->setFixedHeight(120);
+    layout->addWidget(text);
+    auto* copy = new QPushButton("Copy setup text");
+    layout->addWidget(copy);
+    note("The AI app sees your model and screenshots of the 3D view, and can change the "
+         "model (Undo works). It may send what it sees to its provider.");
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(copy, &QPushButton::clicked, &dialog,
+                     [] { QGuiApplication::clipboard()->setText(setupText()); });
+    QObject::connect(add, &QPushButton::clicked, &dialog, [result] {
+        const QStringList files = claudeConfigFiles();
+        if (!QFileInfo::exists(helperPath()))
+            return result->setText("The helper program is missing. Reinstall TinkerFab.");
+        if (files.isEmpty())
+            return result->setText("Claude Desktop was not found. Install it and open it once, "
+                                   "then try again.");
+        QStringList lines;
+        for (const QString& file : files) {
+            const Status s = addToConfig(file);
+            lines << (s ? "Added to " + QDir::toNativeSeparators(file)
+                        : QString::fromStdString(s.message));
+        }
+        result->setText(lines.join("\n"));
+    });
+    dialog.resize(520, 0);
+    dialog.exec();
+}
+
+} // namespace tf

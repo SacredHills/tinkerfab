@@ -83,6 +83,10 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the app hung" }
           if ($p.ExitCode -ne 0) { throw "the app exited with $($p.ExitCode)" }
           Get-ChildItem $out
+          # The helper AI apps start must run from the installed folder too.
+          $ask = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+          $answer = $ask | & "$target\tinkerfab-mcp.exe"
+          if ("$answer" -notmatch '"serverInfo"') { throw "the AI helper did not answer: $answer" }
           if ((Get-Item "$out\smoke.stl").Length -lt 1000) { throw "bad STL" }
           if (-not (Test-Path "$out\smoke.step")) { throw "no STEP" }
 

@@ -4,6 +4,8 @@
 #include "core/ThreeMf.h"
 #include "app/ObjectTree.h"
 #include "app/AdvancedPanel.h"
+#include "app/AiLink.h"
+#include "app/AiSetup.h"
 #include "app/SculptPanel.h"
 #include "app/PropertiesPanel.h"
 #include "app/SketchDialog.h"
@@ -28,6 +30,10 @@
 #include <QMouseEvent>
 #include <QProgressDialog>
 #include <QTimer>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QElapsedTimer>
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTest>
@@ -768,6 +774,201 @@ TEST_F(Ui, AutosaveWritesAndClearsARecoveryFile)
     other.document().markSaved();
     other.autosave();
     EXPECT_TRUE(QDir(dir.path()).entryList({"*.cadproj"}).isEmpty());
+}
+
+// ---- The AI connection ----
+
+using AiJson = tf::mcp::Json;
+
+// Send one line to the protocol server and read the answer.
+AiJson ask(tf::mcp::Server& server, const AiJson& message)
+{
+    const auto reply = server.handle(message.dump());
+    return reply ? AiJson::parse(*reply) : AiJson();
+}
+
+TEST(Mcp, SpeaksBothTheHandshakeAndTheStatelessProtocol)
+{
+    std::string called;
+    tf::mcp::Server server([&](const std::string& tool, const AiJson&) {
+        called = tool;
+        return tf::mcp::textResult("ok");
+    });
+    const auto init = ask(server, {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+                                   {"params", {{"protocolVersion", "2025-06-18"}}}});
+    EXPECT_EQ(init["result"]["protocolVersion"], "2025-06-18");
+    EXPECT_FALSE(server.handle(
+        AiJson{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}.dump()));
+    const auto list = ask(server, {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}});
+    ASSERT_GT(list["result"]["tools"].size(), 20u);
+    EXPECT_FALSE(list["result"].contains("resultType"));
+    for (const auto& tool : list["result"]["tools"])
+        EXPECT_EQ(tool["inputSchema"]["type"], "object") << tool["name"];
+
+    const AiJson meta{{"io.modelcontextprotocol/protocolVersion", "2026-07-28"}};
+    const auto found = ask(server, {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "server/discover"},
+                                    {"params", {{"_meta", meta}}}});
+    EXPECT_EQ(found["result"]["resultType"], "complete");
+    EXPECT_EQ(found["result"]["supportedVersions"][0], "2026-07-28");
+    const auto done = ask(server, {{"jsonrpc", "2.0"}, {"id", 4}, {"method", "tools/call"},
+                                   {"params", {{"_meta", meta}, {"name", "get_scene"}}}});
+    EXPECT_EQ(done["result"]["resultType"], "complete");
+    EXPECT_EQ(called, "get_scene");
+
+    const auto old = ask(server, {{"jsonrpc", "2.0"}, {"id", 5}, {"method", "tools/list"},
+                                  {"params", {{"_meta",
+                                      {{"io.modelcontextprotocol/protocolVersion", "1900-01-01"}}}}}});
+    EXPECT_EQ(old["error"]["code"], -32022);
+    EXPECT_EQ(ask(server, {{"jsonrpc", "2.0"}, {"id", 6}, {"method", "nope"}})["error"]["code"],
+              -32601);
+    EXPECT_EQ(ask(server, {{"jsonrpc", "2.0"}, {"id", 7}, {"method", "tools/call"},
+                           {"params", {{"name", "format_disk"}}}})["error"]["code"],
+              -32602);
+    EXPECT_EQ(AiJson::parse(*server.handle("{oops"))["error"]["code"], -32700);
+}
+
+std::string textOf(const AiJson& result) { return result["content"][0].value("text", ""); }
+
+TEST_F(Ui, AiBuildsWithUndoableEditsAndIsToldWhatWentWrong)
+{
+    AiLink& ai = window.aiLink();
+    EXPECT_FALSE(ai.listening()) << "off until the person turns it on";
+    auto run = [&](const char* tool, AiJson args = AiJson::object()) {
+        return ai.run(tool, args);
+    };
+    ASSERT_FALSE(run("add_shape", {{"shape", "cube"}, {"width", 30}, {"x", 5}, {"z", 2}})
+                     .value("isError", true));
+    const NodeId cube = only()->id;
+    EXPECT_NEAR(worldBounds(*only()).size().x, 30, 1e-6);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 2, 1e-6);
+    ASSERT_FALSE(run("add_shape", {{"shape", "cylinder"}, {"x", 5}, {"width", 8}, {"depth", 8},
+                                   {"height", 40}, {"z", -5}, {"hole", true}})
+                     .value("isError", true));
+    const NodeId drill = doc().nodes()[1]->id;
+    ASSERT_FALSE(run("group_objects", {{"ids", {cube, drill}}}).value("isError", true));
+    ASSERT_EQ(doc().nodes().size(), 1u);
+    window.action("undo")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 2u) << "one step per AI action";
+
+    EXPECT_TRUE(run("update_object", {{"id", 999}})["isError"]);
+    EXPECT_TRUE(run("add_shape", {{"shape", "cube"}, {"width", -1}})["isError"]);
+    EXPECT_TRUE(run("add_shape", {{"shape", "cube"}, {"width", "wide"}})["isError"]);
+    EXPECT_TRUE(run("add_sketch", {{"points", 3}})["isError"]);
+    EXPECT_EQ(doc().nodes().size(), 2u);
+
+    doc().edit({cube}, [](Node& n) { n.locked = true; });
+    EXPECT_TRUE(run("delete_objects", {{"ids", {cube}}})["isError"]);
+    EXPECT_TRUE(run("update_object", {{"id", cube}, {"x", 50}})["isError"]);
+    EXPECT_EQ(doc().nodes().size(), 2u);
+}
+
+TEST_F(Ui, AiBlendsAndSculptsClay)
+{
+    addCube(-6, 0);
+    addCube(6, 0);
+    AiLink& ai = window.aiLink();
+    ASSERT_FALSE(ai.run("blend_clay", {{"ids", {doc().nodes()[0]->id, doc().nodes()[1]->id}}})
+                     .value("isError", true));
+    ASSERT_TRUE(only()->clay);
+    const double top = worldBounds(*only()).max.z;
+    const auto result = ai.run(
+        "sculpt", {{"id", only()->id},
+                   {"strokes", {{{"brush", "grab"}, {"point", {-8, 0, 20}}, {"to", {-8, 0, 28}},
+                                 {"radius", 5}}}}});
+    ASSERT_FALSE(result.value("isError", true)) << textOf(result);
+    EXPECT_GT(worldBounds(*only()).max.z, top + 3);
+}
+
+TEST_F(Ui, AiSavesOnlyNewFilesInItsOwnFolder)
+{
+    QTemporaryDir dir;
+    AiLink& ai = window.aiLink();
+    ai.outputFolder = dir.filePath("out");
+    addCube();
+    for (int i = 0; i < 2; ++i)
+        ASSERT_FALSE(ai.run("export_model", {{"file_name", "../..\\part"}, {"format", "stl"}})
+                         .value("isError", true));
+    ASSERT_FALSE(ai.run("save_project", {{"file_name", "part"}}).value("isError", true));
+    EXPECT_EQ(QDir(ai.outputFolder).entryList(QDir::Files, QDir::Name),
+              (QStringList{"part 2.stl", "part.cadproj", "part.stl"}));
+    EXPECT_EQ(QDir(dir.path()).entryList(QDir::Files).size(), 0);
+    EXPECT_TRUE(ai.run("export_model", {{"file_name", "//"}, {"format", "stl"}})["isError"]);
+}
+
+TEST_F(Ui, AiAppReachesTheOpenWindowThroughTheHelper)
+{
+#ifdef Q_OS_WIN
+    qputenv("TINKERFAB_AI_LINK",
+            "tinkerfab-test-" + QByteArray::number(QCoreApplication::applicationPid()));
+#else
+    QTemporaryDir socketDir("/tmp/tfai-XXXXXX"); // socket paths must be short
+    qputenv("TINKERFAB_AI_LINK", socketDir.filePath("s").toUtf8());
+#endif
+    QProcess helper;
+    helper.start(TINKERFAB_MCP_HELPER, QStringList{});
+    ASSERT_TRUE(helper.waitForStarted(10000)) << helper.errorString().toStdString();
+    auto call = [&](int id) {
+        const AiJson request{{"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+                             {"params", {{"name", "add_shape"},
+                                         {"arguments", {{"shape", "sphere"}}}}}};
+        helper.write(QByteArray::fromStdString(request.dump()) + "\n");
+        QElapsedTimer timer;
+        timer.start();
+        while (!helper.canReadLine() && timer.elapsed() < 30000) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            helper.waitForReadyRead(10);
+        }
+        return AiJson::parse(helper.readLine().toStdString(), nullptr, false);
+    };
+    auto reply = call(1); // the window is not listening yet
+    ASSERT_TRUE(reply.is_object());
+    EXPECT_TRUE(reply["result"]["isError"]);
+    EXPECT_TRUE(doc().nodes().empty());
+
+    window.action("allowAi")->setChecked(true);
+    ASSERT_TRUE(window.aiLink().listening());
+    reply = call(2);
+    ASSERT_TRUE(reply.is_object());
+    EXPECT_FALSE(reply["result"]["isError"]) << reply.dump();
+    EXPECT_EQ(doc().nodes().size(), 1u);
+
+    window.action("allowAi")->setChecked(false);
+    EXPECT_FALSE(window.aiLink().listening());
+    reply = call(3);
+    EXPECT_TRUE(reply["result"]["isError"]);
+    EXPECT_EQ(doc().nodes().size(), 1u);
+    helper.closeWriteChannel();
+    EXPECT_TRUE(helper.waitForFinished(10000));
+    qunsetenv("TINKERFAB_AI_LINK");
+}
+
+TEST(AiSetup, AddsItselfWithoutDisturbingOtherSettings)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("claude_desktop_config.json");
+    auto read = [](const QString& p) {
+        QFile f(p);
+        EXPECT_TRUE(f.open(QIODevice::ReadOnly));
+        return f.readAll();
+    };
+    auto write = [&](const QByteArray& text) {
+        QFile f(path);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(text);
+    };
+    const QByteArray before = R"({"theme":"dark","mcpServers":{"other":{"command":"x"}}})";
+    write(before);
+    ASSERT_TRUE(addToConfig(path));
+    const auto all = QJsonDocument::fromJson(read(path)).object();
+    EXPECT_EQ(all["theme"].toString(), "dark");
+    EXPECT_EQ(all["mcpServers"].toObject()["other"].toObject()["command"].toString(), "x");
+    EXPECT_TRUE(all["mcpServers"].toObject().contains("tinkerfab"));
+    EXPECT_EQ(read(path + ".backup"), before);
+
+    write("{not json");
+    EXPECT_FALSE(addToConfig(path));
+    EXPECT_EQ(read(path), "{not json");
+    ASSERT_TRUE(addToConfig(dir.filePath("new.json")));
 }
 
 int main(int argc, char** argv)

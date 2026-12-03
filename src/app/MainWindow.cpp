@@ -1,5 +1,7 @@
 #include "app/MainWindow.h"
 
+#include "app/AiLink.h"
+#include "app/AiSetup.h"
 #include "app/Icons.h"
 #include "app/ObjectTree.h"
 #include "app/AdvancedPanel.h"
@@ -127,6 +129,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
         viewport_->snapObjects = on;
         QSettings().setValue("snapObjects", on);
     });
+    statusBar()->addPermanentWidget(aiLabel_);
     statusBar()->addPermanentWidget(objects);
     statusBar()->addPermanentWidget(new QLabel("Snap"));
     statusBar()->addPermanentWidget(snapBox_);
@@ -171,6 +174,12 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
 MainWindow::~MainWindow()
 {
     doc_.onChanged = nullptr;
+}
+
+void MainWindow::restoreAiLink()
+{
+    if (QSettings().value("ai/allow", false).toBool())
+        action("allowAi")->setChecked(true);
 }
 
 QAction* MainWindow::action(const QString& name) const { return findChild<QAction*>(name); }
@@ -340,6 +349,27 @@ void MainWindow::createActions()
     edit->addSeparator();
     edit->addAction(measureAction);
     menuBar()->addMenu(viewMenu);
+    aiLink_ = new AiLink(*this);
+    aiLabel_ = new QLabel("AI connection on");
+    aiLabel_->setStyleSheet("color: #6cb0ee; padding: 0 8px;");
+    aiLabel_->hide();
+    auto* ai = menuBar()->addMenu("A&I");
+    auto* allow = ai->addAction("Allow AI to connect");
+    allow->setObjectName("allowAi");
+    allow->setCheckable(true);
+    connect(allow, &QAction::toggled, this, [this, allow](bool on) {
+        QString problem;
+        if (!aiLink_->setListening(on, &problem)) {
+            QSignalBlocker quiet(allow);
+            allow->setChecked(false);
+            viewport_->showMessage(problem);
+        }
+        aiLabel_->setVisible(aiLink_->listening());
+    });
+    // Remember what the person chooses (not a start that failed).
+    connect(allow, &QAction::triggered, this,
+            [allow](bool) { QSettings().setValue("ai/allow", allow->isChecked()); });
+    ai->addAction("Connect an AI app…", this, [this] { showAiSetup(this); });
     auto* help = menuBar()->addMenu("&Help");
     help->addAction("About TinkerFab", this, &MainWindow::about);
     help->addAction("Controls", this, [this] {
@@ -359,6 +389,7 @@ void MainWindow::createActions()
             "Advanced tab (next to Properties): round edges, hollow out, patterns, "
             "screws and nuts, sketching, clay sculpting\n\n"
             "Split: select, press the Split button or Ctrl+K, choose where to cut\n\n"
+            "AI menu: let an AI app such as Claude Desktop build in this window.\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
 

@@ -73,6 +73,7 @@ int main(int argc, char** argv)
         QSettings().setValue("window/geometry", window.saveGeometry());
     });
     window.show();
+    window.restoreAiLink();
 
     const QStringList args = app.arguments();
     QTimer::singleShot(0, &window, [&window, args] {
