@@ -159,16 +159,7 @@ PropertiesPanel::PropertiesPanel(Document& doc, Viewport& viewport, QWidget* par
         connect(size_[k], &QDoubleSpinBox::valueChanged, this, [this, k](double v) {
             const double mm = v * millimetersPer(doc_.units);
             const bool uniform = lockProportions_->isChecked();
-            edit([=](Node& n) {
-                const Vec3 before = dimensions(n);
-                const double bottom = worldBounds(n).min.z;
-                if (uniform)
-                    for (int axis = 0; axis < 3; ++axis)
-                        setDimension(n, axis, before[axis] * mm / before[k]);
-                else
-                    setDimension(n, k, mm);
-                n.position.z += bottom - worldBounds(n).min.z; // stay on its floor
-            });
+            edit([=](Node& n) { resizeOnFloor(n, k, mm, uniform); });
         });
         connect(position_[k], &QDoubleSpinBox::valueChanged, this, [this, k](double v) {
             const double mm = v * millimetersPer(doc_.units);

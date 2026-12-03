@@ -2,6 +2,7 @@
 
 #include <QDragEnterEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QOpenGLContext>
@@ -114,6 +115,7 @@ void Viewport::setSelection(const Document::Ids& ids)
     if (ids == selection_)
         return;
     selection_ = ids;
+    closeEditor();
     emit selectionChanged();
     update();
 }
@@ -190,6 +192,7 @@ double Viewport::worldPerPixel(const Vec3& at) const
 
 void Viewport::setCamera(const CameraState& c)
 {
+    closeEditor(); // the label it sits on is about to move
     camera_ = c;
     camera_.distance = std::clamp(camera_.distance, 2.0, 50000.0);
     camera_.pitch = std::clamp(camera_.pitch, -90.0, 90.0);
@@ -323,7 +326,145 @@ std::vector<Handle> Viewport::handles() const
     if (usable({0, 1, 0}))
         add(HandleType::MoveY,
             {c.x, view.y < 0 ? all.min.y - 34 * px : all.max.y + 34 * px, all.min.z});
+
+    for (Handle& knob : out) {
+        if (knob.type != HandleType::Rotate)
+            continue;
+        for (int attempt = 0; attempt < 4; ++attempt)
+            for (const Handle& other : out)
+                if (&other != &knob && QLineF(other.screen, knob.screen).length() < 22)
+                    knob.screen.rx() += 24;
+    }
     return out;
+}
+
+// ---- size labels ----------------------------------------------------------
+
+std::vector<DimensionLabel> Viewport::dimensionLabels() const
+{
+    std::vector<DimensionLabel> out;
+    const auto single = singleEditable();
+    if (!single)
+        return out;
+    const Vec3 dim = dimensions(*single), half = dim * 0.5;
+    const Mat3 r = rotationMatrix(single->rotation);
+    const Vec3 toEye = r.inverse() * eyeDirection();
+    const double sx = toEye.x < 0 ? -1 : 1, sy = toEye.y < 0 ? -1 : 1;
+    const double unit = millimetersPer(doc_.units);
+    const QPointF middle = project(single->position);
+    const auto taken = handles();
+
+    const Vec3 anchors[3] = {{half.x * 0.5, sy * half.y, -half.z},
+                             {sx * half.x, half.y * 0.5, -half.z},
+                             {-sx * half.x, sy * half.y, 0}};
+    for (int axis = 0; axis < 3; ++axis) {
+        const QString text = QString("%1 %2")
+                                 .arg(std::round(dim[axis] / unit * 1000) / 1000)
+                                 .arg(unitSuffix(doc_.units));
+        const QPointF at = project(single->position + r * anchors[axis]);
+        QPointF away = at - middle;
+        const double len = std::hypot(away.x(), away.y());
+        away = len > 1 ? away / len : QPointF(0, 1);
+        QRectF rect = fontMetrics().boundingRect(text);
+        rect.adjust(-8, -5, 8, 5);
+        // Move outwards until no handle or other label is underneath.
+        for (int step = 0; step < 12; ++step) {
+            rect.moveCenter(at + away * (36.0 + step * 14));
+            // Stay inside the view, where it can be clicked.
+            rect.moveLeft(std::clamp(rect.left(), 4.0, std::max(4.0, width() - rect.width() - 4)));
+            rect.moveTop(std::clamp(rect.top(), 4.0, std::max(4.0, height() - rect.height() - 4)));
+            const QRectF clear = rect.adjusted(-10, -10, 10, 10);
+            const bool blocked =
+                std::any_of(taken.begin(), taken.end(),
+                            [&](const Handle& h) { return clear.contains(h.screen); }) ||
+                std::any_of(out.begin(), out.end(), [&](const DimensionLabel& other) {
+                    return rect.intersects(other.rect);
+                });
+            if (!blocked)
+                break;
+        }
+        out.push_back({axis, rect, text});
+    }
+    return out;
+}
+
+void Viewport::editDimension(int axis)
+{
+    closeEditor();
+    for (const DimensionLabel& label : dimensionLabels()) {
+        if (label.axis != axis)
+            continue;
+        if (!editor_) {
+            editor_ = new QLineEdit(this);
+            editor_->setAlignment(Qt::AlignCenter);
+            editor_->installEventFilter(this);
+            connect(editor_, &QLineEdit::returnPressed, this, [this] { applyTypedDimension(); });
+        }
+        editorAxis_ = axis;
+        editorNode_ = *selection_.begin();
+        QRectF box(0, 0, std::max(label.rect.width() + 24, 90.0), 28);
+        box.moveCenter(label.rect.center());
+        editor_->setGeometry(box.toRect());
+        editor_->setText(label.text);
+        // Select just the number, so typing keeps the unit.
+        editor_->setSelection(0, int(label.text.indexOf(' ')));
+        editor_->show();
+        editor_->setFocus();
+    }
+}
+
+void Viewport::closeEditor()
+{
+    if (editor_ && !editor_->isHidden()) {
+        const bool focused = editor_->hasFocus();
+        editor_->hide();
+        if (focused)
+            setFocus();
+    }
+}
+
+void Viewport::applyTypedDimension()
+{
+    QString text = editor_->text().trimmed().toLower();
+    text.replace(',', '.');
+    double unit = millimetersPer(doc_.units);
+    // A typed unit wins over the display unit: "1in", "25 mm".
+    const std::pair<const char*, double> suffixes[] = {
+        {"mm", 1}, {"cm", 10}, {"in", 25.4}, {"ft", 304.8}, {"\"", 25.4}, {"'", 304.8}};
+    for (const auto& [suffix, size] : suffixes)
+        if (text.endsWith(suffix)) {
+            text.chop(int(qstrlen(suffix)));
+            unit = size;
+            break;
+        }
+    bool ok = false;
+    const double value = text.trimmed().toDouble(&ok);
+    const int axis = editorAxis_;
+    const NodeId id = editorNode_;
+    closeEditor();
+    if (!ok) {
+        showMessage("Type a number, for example 25 or 1.5in.");
+        return;
+    }
+    const bool uniform = lockProportions;
+    applyEdit({id}, [&](Node& n) { resizeOnFloor(n, axis, value * unit, uniform); });
+}
+
+bool Viewport::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == editor_) {
+        const bool escape = (event->type() == QEvent::KeyPress ||
+                             event->type() == QEvent::ShortcutOverride) &&
+                            static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape;
+        if (escape) {
+            closeEditor();
+            event->accept();
+            return true;
+        }
+        if (event->type() == QEvent::FocusOut)
+            editor_->hide();
+    }
+    return QOpenGLWidget::eventFilter(watched, event);
 }
 
 // ---- editing --------------------------------------------------------------
@@ -511,8 +652,14 @@ void Viewport::mousePressEvent(QMouseEvent* e)
         drag_ = Drag::Orbit;
         return;
     }
+    closeEditor();
     if (e->button() != Qt::LeftButton || clickNavCube(pressPos_))
         return;
+    for (const DimensionLabel& label : dimensionLabels())
+        if (label.rect.contains(pressPos_)) {
+            editDimension(label.axis);
+            return;
+        }
 
     auto remember = [this] {
         startPositions_.clear();
@@ -595,7 +742,12 @@ void Viewport::mouseMoveEvent(QMouseEvent* e)
         bool overHandle = false;
         for (const Handle& h : handles())
             overHandle |= QLineF(h.screen, pos).length() <= kHandleRadius;
-        setCursor(overHandle ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        bool overLabel = false;
+        for (const DimensionLabel& label : dimensionLabels())
+            overLabel |= label.rect.contains(pos);
+        setCursor(overLabel    ? Qt::IBeamCursor
+                  : overHandle ? Qt::PointingHandCursor
+                               : Qt::ArrowCursor);
         return;
     }
     case Drag::Pending:
@@ -980,28 +1132,6 @@ void Viewport::drawOverlay(QPainter& p)
     const auto list = handles();
     const auto single = singleEditable();
 
-    // Size labels next to the selected object's bottom edges and top.
-    if (single && drag_ != Drag::Orbit && drag_ != Drag::Pan) {
-        const Vec3 dim = dimensions(*single), half = dim * 0.5;
-        const Mat3 r = rotationMatrix(single->rotation);
-        const Vec3 toEye = r.inverse() * eyeDirection();
-        const double sx = toEye.x < 0 ? -1 : 1, sy = toEye.y < 0 ? -1 : 1;
-        const double unit = millimetersPer(doc_.units);
-        const QPointF middle = project(single->position);
-        auto label = [&](const Vec3& local, double value) {
-            const QPointF at = project(single->position + r * local);
-            QPointF out = at - middle;
-            const double len = std::hypot(out.x(), out.y());
-            out = len > 1 ? out / len : QPointF(0, 1);
-            drawLabel(p, at + QPointF(out.x() * 40, out.y() * 26),
-                      QString("%1 %2").arg(std::round(value / unit * 1000) / 1000)
-                          .arg(unitSuffix(doc_.units)));
-        };
-        label({half.x * 0.5, sy * half.y, -half.z}, dim.x);
-        label({sx * half.x, half.y * 0.5, -half.z}, dim.y);
-        label({-sx * half.x, sy * half.y, 0}, dim.z);
-    }
-
     if (drag_ == Drag::Handle && activeHandle_.type == HandleType::Rotate && startNode_) {
         const double radius = length(dimensions(*startNode_) * 0.5) +
                               32 * worldPerPixel(startNode_->position);
@@ -1066,6 +1196,9 @@ void Viewport::drawOverlay(QPainter& p)
     }
 
     p.setOpacity(1.0);
+    if (drag_ != Drag::Orbit && drag_ != Drag::Pan)
+        for (const DimensionLabel& label : dimensionLabels())
+            drawLabel(p, label.rect.center(), label.text);
     if (drag_ == Drag::Box) {
         p.setPen(QPen(kAccent, 1, Qt::DashLine));
         p.setBrush(QColor(32, 132, 255, 30));

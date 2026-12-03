@@ -6,3 +6,8 @@ First version: Open CASCADE geometry core, Qt/OpenGL application, 12 basic shape
 drag-and-drop modeling with handles and exact values, solid/hole grouping, align,
 mirror, undo/redo, `.cadproj` save/load with autosave and recovery, STL and STEP
 export. Windows installer and portable zip built by CI.
+
+- Resizing round shapes is far faster (a sphere step went from about 850 ms to
+  about 1 ms on the development machine).
+- Click a size label in the 3D view to type an exact size; labels no longer sit
+  under handles.

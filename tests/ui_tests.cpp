@@ -9,11 +9,13 @@
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
+#include <QTest>
 #include <gtest/gtest.h>
 
 using namespace tf;
@@ -188,6 +190,36 @@ TEST_F(Ui, TypingExactValuesChangesTheModel)
     window.properties().findChild<QCheckBox*>("lockProportions")->setChecked(true);
     field("height")->setValue(40);
     EXPECT_NEAR(only()->size.x, 85, 1e-9);
+}
+
+TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
+{
+    addCube();
+    const auto labels = view().dimensionLabels();
+    ASSERT_EQ(labels.size(), 3u);
+    for (const auto& label : labels)
+        for (const Handle& h : view().handles())
+            EXPECT_FALSE(label.rect.contains(h.screen)) << "a handle covers a size label";
+
+    click(labels[0].rect.center());
+    QLineEdit* editor = view().dimensionEditor();
+    ASSERT_TRUE(editor && editor->isVisible());
+    editor->setText("35");
+    QTest::keyClick(editor, Qt::Key_Return);
+    EXPECT_EQ(only()->size.x, 35);
+    EXPECT_FALSE(editor->isVisible());
+
+    view().editDimension(2);
+    editor->setText("1 in");
+    QTest::keyClick(editor, Qt::Key_Return);
+    EXPECT_NEAR(only()->size.z, 25.4, 1e-9);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-9);
+
+    view().editDimension(1);
+    editor->setText("99");
+    QTest::keyClick(editor, Qt::Key_Escape);
+    EXPECT_EQ(only()->size.y, 20);
+    EXPECT_EQ(view().selection().size(), 1u);
 }
 
 TEST_F(Ui, UnitsOnlyChangeTheDisplay)

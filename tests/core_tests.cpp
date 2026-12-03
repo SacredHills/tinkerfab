@@ -123,6 +123,25 @@ TEST(Transforms, RotationAndPositionApplyToRealGeometry)
     EXPECT_VEC_NEAR(b.center(), (Vec3{10, 20, 30}), 1e-6);
 }
 
+TEST(Transforms, FastWorldBoundsMatchTheKernel)
+{
+    for (const char* id : {"cube", "sphere", "cylinder", "cone", "torus", "wedge", "pyramid",
+                           "roof", "tube", "roundedbox", "polygon"}) {
+        for (const Vec3 rotation : {Vec3{}, Vec3{90, 0, 90}, Vec3{25, 40, 10}}) {
+            for (const double mirror : {1.0, -1.0}) {
+                SCOPED_TRACE(std::string(id) + " rx " + std::to_string(rotation.x));
+                Node n = makeShape(id);
+                n.position = {5, -3, 7};
+                n.rotation = rotation;
+                n.scale.z = mirror;
+                const Bounds fast = worldBounds(n), kernel = exactBounds(worldShape(n));
+                EXPECT_VEC_NEAR(fast.min, kernel.min, 0.02);
+                EXPECT_VEC_NEAR(fast.max, kernel.max, 0.02);
+            }
+        }
+    }
+}
+
 TEST(Transforms, EulerRoundTrip)
 {
     for (const Vec3 e : {Vec3{10, 20, 30}, Vec3{0, 90, 45}, Vec3{-170, -90, 12}, Vec3{5, 0, 180}}) {

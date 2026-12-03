@@ -36,6 +36,9 @@ Bounds worldBounds(const Node& node);
 
 // Set the overall width (axis 0), depth (1) or height (2) along the node's own axes.
 void setDimension(Node& node, int axis, double millimeters);
+// setDimension that keeps the object resting at the same height. With uniform,
+// the other two axes scale by the same factor.
+void resizeOnFloor(Node& node, int axis, double millimeters, bool uniform);
 
 TopoDS_Shape applyAffine(const TopoDS_Shape& shape, const Affine& a);
 Bounds exactBounds(const TopoDS_Shape& shape);

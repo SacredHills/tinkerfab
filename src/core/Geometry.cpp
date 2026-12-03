@@ -6,6 +6,10 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_GTransform.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Elips.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -49,6 +53,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <sstream>
 
 namespace tf {
@@ -58,6 +63,8 @@ struct GeometryCache {
     TopoDS_Shape shape;
     Bounds bounds;
     std::optional<Mesh> mesh;
+    // Last world extents computed the slow way, relative to the position.
+    std::optional<std::pair<Mat3, Bounds>> rotated;
 };
 
 namespace {
@@ -212,16 +219,24 @@ TopoDS_Shape buildPrimitive(const Node& n)
     case ShapeKind::Tube: {
         if (n.wall < kMinSize || n.wall >= std::min(w, d) / 2)
             throw GeometryError("The wall must be thinner than half the tube's width.");
-        auto cylinder = [&](double a, double b, double height) {
-            const gp_Ax2 axis(gp_Pnt(0, 0, -height / 2), gp_Dir(0, 0, 1));
-            const TopoDS_Shape s = BRepPrimAPI_MakeCylinder(axis, a, height).Shape();
-            return std::abs(a - b) < 1e-9 ? s : stretched(s, {1, b / a, 1});
+        // An annular face extruded upwards: exact, and much faster than cutting
+        // one cylinder out of another.
+        auto ring = [&](double a, double b) {
+            const gp_Dir major = a >= b ? gp_Dir(1, 0, 0) : gp_Dir(0, 1, 0);
+            const gp_Ax2 axis(gp_Pnt(0, 0, -h / 2), gp_Dir(0, 0, 1), major);
+            TopoDS_Edge edge;
+            if (std::abs(a - b) < 1e-9)
+                edge = BRepBuilderAPI_MakeEdge(gp_Circ(axis, a)).Edge();
+            else
+                edge = BRepBuilderAPI_MakeEdge(gp_Elips(axis, std::max(a, b), std::min(a, b)))
+                           .Edge();
+            return BRepBuilderAPI_MakeWire(edge).Wire();
         };
-        BRepAlgoAPI_Cut cut(cylinder(w / 2, d / 2, h),
-                            cylinder(w / 2 - n.wall, d / 2 - n.wall, h * 2));
-        if (!cut.IsDone())
-            throw GeometryError("The tube could not be built.");
-        return cut.Shape();
+        BRepBuilderAPI_MakeFace face(ring(w / 2, d / 2), true);
+        TopoDS_Wire inner = ring(w / 2 - n.wall, d / 2 - n.wall);
+        inner.Reverse();
+        face.Add(inner);
+        return BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, h)).Shape();
     }
     case ShapeKind::Group:
         break;
@@ -295,9 +310,20 @@ GeometryCache& cacheFor(const Node& n)
     }
     if (cache->shape.IsNull())
         throw GeometryError("The geometry kernel could not build this shape.");
-    cache->bounds = exactBounds(cache->shape);
+    if (n.isGroup()) {
+        cache->bounds = exactBounds(cache->shape);
+    } else { // primitives fill their size by construction (see the tests)
+        cache->bounds.add(n.size * -0.5);
+        cache->bounds.add(n.size * 0.5);
+    }
     n.cache = cache; // only replaced after a successful build
     return *n.cache;
+}
+
+std::uint64_t nextMeshSerial()
+{
+    static std::atomic<std::uint64_t> serial{0};
+    return ++serial;
 }
 
 Mesh tessellate(const TopoDS_Shape& source, const Bounds& bounds)
@@ -307,9 +333,8 @@ Mesh tessellate(const TopoDS_Shape& source, const Bounds& bounds)
     const double deflection = std::clamp(length(bounds.size()) * 0.001, 0.005, 0.5);
     BRepMesh_IncrementalMesh mesher(shape, deflection, false, 0.25, false);
 
-    static std::atomic<std::uint64_t> serial{0};
     Mesh mesh;
-    mesh.serial = ++serial;
+    mesh.serial = nextMeshSerial();
     auto push = [](std::vector<float>& v, const gp_XYZ& p) {
         v.insert(v.end(), {float(p.X()), float(p.Y()), float(p.Z())});
     };
@@ -362,6 +387,62 @@ Mesh tessellate(const TopoDS_Shape& source, const Bounds& bounds)
     return mesh;
 }
 
+// Shapes whose display mesh for any size is a stretched copy of one mesh.
+bool scalable(const Node& n)
+{
+    switch (n.kind) {
+    case ShapeKind::Box: return n.cornerRadius <= 1e-6;
+    case ShapeKind::Torus:
+    case ShapeKind::Tube:
+    case ShapeKind::Group: return false;
+    default: return true;
+    }
+}
+
+Mesh stretchedUnitMesh(const Node& n)
+{
+    constexpr double kUnit = 20;
+    static std::map<std::pair<ShapeKind, int>, Mesh> units;
+    const bool polygonal = n.kind == ShapeKind::Polygon || n.kind == ShapeKind::Pyramid;
+    const auto key = std::make_pair(n.kind, polygonal ? n.sides : 0);
+    auto it = units.find(key);
+    if (it == units.end()) {
+        Node unit = n;
+        unit.size = {kUnit, kUnit, kUnit};
+        unit.cornerRadius = 0;
+        unit.cache.reset();
+        const GeometryCache& c = cacheFor(unit);
+        it = units.emplace(key, tessellate(c.shape, c.bounds)).first;
+    }
+
+    Mesh mesh = it->second;
+    mesh.serial = nextMeshSerial();
+    const Vec3 f = n.size * (1 / kUnit);
+    for (size_t i = 0; i < mesh.positions.size(); i += 3) {
+        const Vec3 normal = normalized(
+            {mesh.normals[i] / f.x, mesh.normals[i + 1] / f.y, mesh.normals[i + 2] / f.z});
+        for (int k = 0; k < 3; ++k) {
+            mesh.positions[i + k] *= float(f[k]);
+            mesh.normals[i + k] = float(normal[k]);
+        }
+    }
+    for (size_t i = 0; i < mesh.edges.size(); ++i)
+        mesh.edges[i] *= float(f[int(i % 3)]);
+    for (int k = 0; k < 3; ++k) {
+        mesh.bounds.min[k] *= f[k];
+        mesh.bounds.max[k] *= f[k];
+    }
+    return mesh;
+}
+
+bool allFacesPlanar(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+        if (BRepAdaptor_Surface(TopoDS::Face(ex.Current())).GetType() != GeomAbs_Plane)
+            return false;
+    return true;
+}
+
 TopoDS_Compound exportCompound(const std::vector<NodePtr>& nodes)
 {
     BRep_Builder builder;
@@ -397,7 +478,7 @@ const Mesh& localMesh(const Node& node)
 {
     GeometryCache& c = cacheFor(node);
     if (!c.mesh)
-        c.mesh = tessellate(c.shape, c.bounds);
+        c.mesh = scalable(node) ? stretchedUnitMesh(node) : tessellate(c.shape, c.bounds);
     return *c.mesh;
 }
 
@@ -486,7 +567,107 @@ Vec3 dimensions(const Node& node)
             b.z * std::abs(node.scale.z)};
 }
 
-Bounds worldBounds(const Node& node) { return exactBounds(worldShape(node)); }
+Bounds worldBounds(const Node& node)
+{
+    // Measuring the transformed B-Rep with the kernel takes hundreds of
+    // milliseconds for curved shapes, and this runs on every mouse move.
+    GeometryCache& c = cacheFor(node);
+    const Mat3 m = node.transform().linear;
+    Bounds out;
+    auto symmetric = [&](const Vec3& half) {
+        out.add(node.position - half);
+        out.add(node.position + half);
+        return out;
+    };
+
+    // Right-angle rotations keep a box a box: transforming it is exact.
+    bool axisAligned = true;
+    for (int i = 0; i < 3; ++i) {
+        int terms = 0;
+        for (int j = 0; j < 3; ++j)
+            terms += std::abs(m.m[i][j]) > 1e-9;
+        axisAligned &= terms == 1;
+    }
+    if (axisAligned) {
+        out.add(node.transform().apply(c.bounds.min));
+        out.add(node.transform().apply(c.bounds.max));
+        return out;
+    }
+
+    const Vec3 h = node.size * 0.5;
+    Vec3 e;
+    switch (node.kind) {
+    case ShapeKind::Sphere:
+        for (int i = 0; i < 3; ++i)
+            e[i] = std::hypot(m.m[i][0] * h.x, m.m[i][1] * h.y, m.m[i][2] * h.z);
+        return symmetric(e);
+    case ShapeKind::Cylinder:
+    case ShapeKind::Tube:
+        for (int i = 0; i < 3; ++i)
+            e[i] = std::hypot(m.m[i][0] * h.x, m.m[i][1] * h.y) + std::abs(m.m[i][2] * h.z);
+        return symmetric(e);
+    case ShapeKind::Cone: {
+        Vec3 lo, hi;
+        for (int i = 0; i < 3; ++i) {
+            const double rim = std::hypot(m.m[i][0] * h.x, m.m[i][1] * h.y);
+            const double apex = m.m[i][2] * h.z; // base centre is at -apex
+            lo[i] = std::min(-apex - rim, apex);
+            hi[i] = std::max(-apex + rim, apex);
+        }
+        out.add(node.position + lo);
+        out.add(node.position + hi);
+        return out;
+    }
+    case ShapeKind::Box: {
+        const double r = std::clamp(node.cornerRadius, 0.0,
+                                    std::min({node.size.x, node.size.y, node.size.z}) * 0.49);
+        for (int i = 0; i < 3; ++i)
+            e[i] = std::abs(m.m[i][0]) * (h.x - r) + std::abs(m.m[i][1]) * (h.y - r) +
+                   std::abs(m.m[i][2]) * (h.z - r) + r;
+        return symmetric(e);
+    }
+    case ShapeKind::Torus: {
+        const double minor = h.z, major = h.x - minor;
+        if (std::abs(h.x - h.y) < 1e-9 && major > minor) {
+            for (int i = 0; i < 3; ++i)
+                e[i] = major * std::hypot(m.m[i][0], m.m[i][1]) + minor;
+            return symmetric(e);
+        }
+        break;
+    }
+    default: break;
+    }
+
+    if (allFacesPlanar(c.shape)) { // every extreme is a mesh vertex
+        const Mesh& mesh = localMesh(node);
+        for (size_t i = 0; i < mesh.positions.size(); i += 3)
+            out.add(node.position +
+                    m * Vec3{mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]});
+        return out;
+    }
+
+    // Tilted curved groups: ask the kernel once per orientation, not per move.
+    if (!c.rotated || c.rotated->first.m != m.m) {
+        Node still = node;
+        still.position = {};
+        c.rotated = {m, exactBounds(worldShape(still))};
+    }
+    out.add(node.position + c.rotated->second.min);
+    out.add(node.position + c.rotated->second.max);
+    return out;
+}
+
+void resizeOnFloor(Node& node, int axis, double mm, bool uniform)
+{
+    const Vec3 before = dimensions(node);
+    const double bottom = worldBounds(node).min.z;
+    if (uniform)
+        for (int i = 0; i < 3; ++i)
+            setDimension(node, i, before[i] * mm / before[axis]);
+    else
+        setDimension(node, axis, mm);
+    node.position.z += bottom - worldBounds(node).min.z;
+}
 
 void setDimension(Node& node, int axis, double mm)
 {

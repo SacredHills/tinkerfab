@@ -253,6 +253,7 @@ void MainWindow::createActions()
             "Zoom: mouse wheel\nSelect several: Shift+click, or drag a box\n\n"
             "Move: drag an object, or use arrow keys (Ctrl+Up/Down for height)\n"
             "Resize: white and black squares (Shift keeps proportions)\n"
+            "Exact size: click a size label next to the object, type, press Enter\n"
             "Rotate: round handles (Ctrl for 1° steps)\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });

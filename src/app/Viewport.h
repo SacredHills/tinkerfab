@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 
+class QLineEdit;
 class QPainter;
 
 namespace tf {
@@ -26,6 +27,13 @@ struct Handle {
     int axis = 2;       // Rotate: world axis
     QPointF screen;
     bool behind = false;
+};
+
+// A clickable size read-out next to the selected object.
+struct DimensionLabel {
+    int axis;
+    QRectF rect;
+    QString text;
 };
 
 enum class StandardView { Home, Top, Bottom, Front, Back, Left, Right };
@@ -58,6 +66,10 @@ public:
 
     QPointF project(const Vec3& world) const;
     std::vector<Handle> handles() const;
+    std::vector<DimensionLabel> dimensionLabels() const;
+    // Open a text box over a size label. Enter applies, Escape cancels.
+    void editDimension(int axis);
+    QLineEdit* dimensionEditor() const { return editor_; }
     NodeId pick(const QPointF& screen, Vec3* hit = nullptr) const;
 
 signals:
@@ -66,6 +78,7 @@ signals:
     void message(const QString& text);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void initializeGL() override;
     void paintGL() override;
     void mousePressEvent(QMouseEvent* e) override;
@@ -100,6 +113,8 @@ private:
     double snapped(double v) const;
     void finishDrag(bool cancel);
 
+    void closeEditor();
+    void applyTypedDimension();
     void drawScene();
     void drawOverlay(QPainter& p);
     void drawNavCube(QPainter& p);
@@ -119,6 +134,10 @@ private:
     double startParameter_ = 0;
     QString dragLabel_;
     std::optional<Node> ghost_;
+
+    QLineEdit* editor_ = nullptr;
+    int editorAxis_ = 0;
+    NodeId editorNode_ = 0;
 
     QString toast_;
     QTimer toastTimer_;
