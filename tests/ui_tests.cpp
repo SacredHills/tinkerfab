@@ -214,6 +214,26 @@ TEST_F(Ui, ClickingARotateArrowLetsYouTypeTheAngle)
     EXPECT_NEAR(only()->rotation.z, 30, 1e-6);
 }
 
+TEST_F(Ui, ImportedFilesArriveSelectedAndBehaveLikeShapes)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("logo.svg");
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write("<svg xmlns='http://www.w3.org/2000/svg' width='30mm' height='20mm' "
+               "viewBox='0 0 30 20'><rect width='30' height='20'/></svg>");
+    file.close();
+    ASSERT_TRUE(window.importModel(path));
+    EXPECT_EQ(view().selection().size(), 1u);
+    EXPECT_EQ(only()->kind, ShapeKind::Imported);
+    view().editDimension(2);
+    ASSERT_TRUE(view().dimensionEditor());
+    view().dimensionEditor()->setText("12");
+    QTest::keyClick(view().dimensionEditor(), Qt::Key_Return);
+    EXPECT_NEAR(only()->size.z, 12, 1e-6);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-6);
+}
+
 TEST_F(Ui, TypingExactValuesChangesTheModel)
 {
     addCube();

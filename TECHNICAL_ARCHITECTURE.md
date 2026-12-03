@@ -33,8 +33,17 @@ drag is one "interaction" and one undo step.
 the holes (or intersect all children) with OCCT booleans, then check the result
 with `BRepCheck_Analyzer` and reject empty volumes. B-Reps and tessellations are
 cached per node, keyed on the parameters that affect local geometry; moving or
-rotating reuses them. Meshes are for display, picking and STL only. The B-Rep is
-never replaced by a mesh.
+rotating reuses them. Tessellations of modelled shapes are for display, picking
+and STL only; their B-Rep is never replaced by a mesh.
+
+## Import
+
+`Import.cpp` reads STL/OBJ (own parsers), STEP (OCCT) and SVG (NanoSVG, then exact
+bezier outlines extruded). An `Imported` node shares an immutable `ImportedModel`
+and scales it to the node's size. Its B-Rep is built only when a boolean or export
+needs it, so resizing stays quick. A mesh becomes one planar face per triangle,
+sharing edges. Project files embed the model (base64 mesh or OCCT BREP text), once
+per object.
 
 Stretched round shapes and groups go through `BRepBuilderAPI_GTransform`, which
 turns analytic surfaces into B-splines in STEP output. Unstretched shapes stay

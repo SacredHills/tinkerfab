@@ -1,3 +1,4 @@
+#include "core/Import.h"
 #include "core/ProjectIO.h"
 
 #include <STEPControl_Reader.hxx>
@@ -445,4 +446,178 @@ TEST(Export, StepRoundTripKeepsDimensions)
 TEST(Export, NothingToExportIsAnError)
 {
     EXPECT_THROW(exportStl({}, "unused.stl", false), GeometryError);
+}
+
+namespace {
+void writeText(const fs::path& path, const std::string& text)
+{
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+// A tetrahedron with legs of 10, as OBJ; `faces` lets a test leave one out.
+std::string tetrahedron(int faces = 4)
+{
+    const char* f[] = {"f 1 3 2\n", "f 1 2 4\n", "f 1 4 3\n", "f 2 3 4\n"};
+    std::string s = "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\n";
+    for (int i = 0; i < faces; ++i)
+        s += f[i];
+    return s;
+}
+
+Node drill(const Node& target)
+{
+    Node hole = shape("cylinder", target.position, {6, 6, 60});
+    hole.hole = true;
+    return hole;
+}
+} // namespace
+
+TEST(Import, StlBinaryAndTextBecomeSolidsThatCanBeDrilledAndResized)
+{
+    TempDir dir;
+    const auto cube = std::make_shared<Node>(makeShape("cube"));
+    for (bool ascii : {false, true}) {
+        SCOPED_TRACE(ascii);
+        const fs::path file = dir.path / "part.stl";
+        exportStl({cube}, file, ascii);
+        Node n = importFile(file).node;
+        EXPECT_EQ(n.name, "part");
+        EXPECT_VEC_NEAR(n.size, (Vec3{20, 20, 20}), 1e-4);
+        EXPECT_NEAR(worldBounds(n).min.z, 0, 1e-4);
+        EXPECT_TRUE(n.model->watertight);
+        EXPECT_TRUE(isValidSolid(worldShape(n)));
+        EXPECT_NEAR(nodeVolume(n), 8000, 0.1);
+
+        resizeOnFloor(n, 2, 40, false);
+        EXPECT_NEAR(nodeVolume(n), 16000, 0.2);
+        EXPECT_NEAR(worldBounds(n).max.z, 40, 1e-4);
+        EXPECT_NEAR(localMesh(n).bounds.size().z, 40, 1e-4);
+
+        Document doc;
+        const NodeId a = doc.add(n), b = doc.add(drill(n));
+        NodeId g = 0;
+        const Status s = doc.group({a, b}, GroupOp::Combine, &g);
+        ASSERT_TRUE(s) << s.message;
+        EXPECT_NEAR(nodeVolume(*doc.find(g)), 16000 - kPi * 9 * 40, 0.5);
+    }
+}
+
+TEST(Import, UnitsScaleMeshesAndCurvedMeshesStaySolid)
+{
+    TempDir dir;
+    const fs::path file = dir.path / "ball.stl";
+    exportStl({std::make_shared<Node>(makeShape("sphere"))}, file, false);
+    ImportOptions inches;
+    inches.unitMm = 25.4;
+    const Node n = importFile(file, inches).node;
+    EXPECT_NEAR(n.size.x, 20 * 25.4, 1);
+    EXPECT_TRUE(n.model->watertight);
+    EXPECT_TRUE(isValidSolid(worldShape(importFile(file).node)));
+}
+
+TEST(Import, MeshesWithGapsAreKeptButCannotBeDrilled)
+{
+    TempDir dir;
+    writeText(dir.path / "open.obj", tetrahedron(3));
+    const ImportResult r = importFile(dir.path / "open.obj");
+    EXPECT_FALSE(r.node.model->watertight);
+    EXPECT_FALSE(r.note.empty());
+    Document doc;
+    const NodeId a = doc.add(r.node), b = doc.add(drill(r.node));
+    EXPECT_FALSE(doc.group({a, b}, GroupOp::Combine));
+    EXPECT_EQ(doc.nodes().size(), 2u);
+    exportStl({std::make_shared<Node>(r.node)}, dir.path / "out.stl", false);
+    EXPECT_EQ(fs::file_size(dir.path / "out.stl"), 84u + 3 * 50);
+}
+
+TEST(Import, ObjAndInsideOutMeshes)
+{
+    TempDir dir;
+    writeText(dir.path / "t.obj", tetrahedron());
+    EXPECT_NEAR(nodeVolume(importFile(dir.path / "t.obj").node), 1000.0 / 6, 1e-3);
+    writeText(dir.path / "in.obj", "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\n"
+                                   "f 1 2 3\nf 1 4 2\nf 1 3 4\nf 2 4 3\n");
+    const Node n = importFile(dir.path / "in.obj").node;
+    EXPECT_TRUE(isValidSolid(worldShape(n)));
+    EXPECT_NEAR(nodeVolume(n), 1000.0 / 6, 1e-3);
+}
+
+TEST(Import, StepKeepsExactGeometry)
+{
+    TempDir dir;
+    const fs::path file = dir.path / "c.step";
+    exportStep({std::make_shared<Node>(makeShape("cylinder"))}, file);
+    const Node n = importFile(file).node;
+    EXPECT_VEC_NEAR(n.size, (Vec3{20, 20, 20}), 1e-3);
+    EXPECT_NEAR(nodeVolume(n), kPi * 100 * 20, 1e-3);
+}
+
+TEST(Import, SvgOutlinesAreExtrudedWithTheirHoles)
+{
+    TempDir dir;
+    const std::string head = "<svg xmlns='http://www.w3.org/2000/svg' width='40mm' "
+                             "height='20mm' viewBox='0 0 40 20'>";
+    const double ring = 800 - kPi * 25;
+    const std::pair<const char*, double> drawings[] = {
+        // even-odd rectangle with a circular hole made of arcs
+        {"<path fill-rule='evenodd' d='M0 0H40V20H0Z M15 10a5 5 0 1 0 10 0a5 5 0 1 0-10 0z'/>",
+         ring},
+        // laser-cutter style: outlines only, as separate elements
+        {"<g fill='none' stroke='black'><rect width='40' height='20'/>"
+         "<circle cx='20' cy='10' r='5'/></g>",
+         ring},
+        // two overlapping shapes join into one
+        {"<rect width='30' height='20'/><rect x='10' width='30' height='20'/>", 800},
+        {"<g transform='scale(2)'><polygon points='0,0 20,0 0,10'/></g>", 400},
+    };
+    for (const auto& [body, area] : drawings) {
+        SCOPED_TRACE(body);
+        writeText(dir.path / "d.svg", head + body + "</svg>");
+        const Node n = importFile(dir.path / "d.svg").node;
+        EXPECT_NEAR(n.size.x, 40, 1e-2);
+        EXPECT_NEAR(n.size.y, 20, 1e-2);
+        EXPECT_NEAR(n.size.z, 3, 1e-6);
+        EXPECT_TRUE(isValidSolid(worldShape(n)));
+        EXPECT_NEAR(nodeVolume(n), area * 3, area * 3 * 2e-3);
+    }
+    // The drawing is not mirrored: the wide end of this triangle is at the back.
+    writeText(dir.path / "d.svg", head + "<polygon points='0,0 40,0 20,20'/></svg>");
+    const Node triangle = importFile(dir.path / "d.svg").node;
+    const Mesh& mesh = localMesh(triangle);
+    for (size_t i = 0; i < mesh.positions.size(); i += 3)
+        if (std::abs(mesh.positions[i]) > 19) {
+            EXPECT_GT(mesh.positions[i + 1], 9);
+        }
+}
+
+TEST(Import, ImportedShapesSurviveSaveAndLoad)
+{
+    TempDir dir;
+    writeText(dir.path / "t.obj", tetrahedron());
+    writeText(dir.path / "d.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='10mm' "
+                                  "height='10mm'><circle cx='5mm' cy='5mm' r='5mm'/></svg>");
+    Document doc, loaded;
+    doc.add(importFile(dir.path / "t.obj").node);
+    doc.add(importFile(dir.path / "d.svg").node);
+    CameraState camera;
+    const Status s = deserializeProject(serializeProject(doc, camera), loaded, camera);
+    ASSERT_TRUE(s) << s.message;
+    ASSERT_EQ(loaded.nodes().size(), 2u);
+    for (size_t i = 0; i < 2; ++i) {
+        EXPECT_VEC_NEAR(loaded.nodes()[i]->size, doc.nodes()[i]->size, 1e-4);
+        EXPECT_NEAR(nodeVolume(*loaded.nodes()[i]), nodeVolume(*doc.nodes()[i]), 1e-3);
+    }
+}
+
+TEST(Import, BadFilesAreRefusedWithAMessage)
+{
+    TempDir dir;
+    for (const char* name : {"a.stl", "a.obj", "a.step", "a.svg", "a.dxf"}) {
+        SCOPED_TRACE(name);
+        writeText(dir.path / name, "this is not a model");
+        EXPECT_THROW(importFile(dir.path / name), GeometryError);
+    }
+    EXPECT_THROW(importFile(dir.path / "missing.stl"), GeometryError);
+    writeText(dir.path / "bad.obj", "v 0 0 0\nf 1 2 3\n");
+    EXPECT_THROW(importFile(dir.path / "bad.obj"), GeometryError);
 }

@@ -6,7 +6,7 @@ namespace tf {
 
 namespace {
 const char* const kKindNames[] = {"Box",  "Sphere",  "Cylinder", "Cone", "Torus",   "Wedge",
-                                  "Pyramid", "Roof", "Tube",     "Polygon", "Group"};
+                                  "Pyramid", "Roof", "Tube",     "Polygon", "Group", "Imported"};
 }
 
 Affine Node::transform() const
@@ -18,7 +18,7 @@ const char* kindName(ShapeKind kind) { return kKindNames[static_cast<int>(kind)]
 
 std::optional<ShapeKind> kindFromName(const std::string& name)
 {
-    for (int i = 0; i <= static_cast<int>(ShapeKind::Group); ++i)
+    for (int i = 0; i <= static_cast<int>(ShapeKind::Imported); ++i)
         if (name == kKindNames[i])
             return static_cast<ShapeKind>(i);
     return std::nullopt;

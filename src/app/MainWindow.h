@@ -29,12 +29,18 @@ public:
     QAction* action(const QString& name) const;
 
     bool openFile(const QString& path);
+    // Add a file's shape to the scene, selected and in view.
+    bool importModel(const QString& path, double unitMm = 1.0);
+    // As above, asking for units first where the file has none.
+    void importPaths(const QStringList& paths);
     // Offer to restore work left behind by a crashed session.
     void offerRecovery();
     void autosave();
 
 protected:
     void closeEvent(QCloseEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
 
 private:
     void createActions();
@@ -44,6 +50,7 @@ private:
     bool maybeDiscard();
     void newProject();
     void openDialog();
+    void importDialog();
     bool save();
     bool saveAs();
     void exportDialog(bool selectionOnly);

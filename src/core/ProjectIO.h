@@ -3,7 +3,7 @@
 
 namespace tf {
 
-constexpr int kProjectVersion = 1;
+constexpr int kProjectVersion = 2; // 2: imported shapes
 
 struct CameraState {
     double yaw = -65, pitch = 32, distance = 220;

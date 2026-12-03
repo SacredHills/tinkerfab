@@ -22,6 +22,35 @@ struct Mesh {
     Bounds bounds;
 };
 
+// Booleans on meshes finer than this would freeze the app.
+constexpr std::size_t kMaxBooleanTriangles = 50'000;
+
+// Geometry read from a file, centred on the origin at its original size.
+struct ImportedModel {
+    std::uint64_t serial = 0;
+    Vec3 size;
+    // Either triangles (STL, OBJ) ...
+    std::vector<float> vertices; // xyz, shared between triangles
+    std::vector<std::uint32_t> triangles;
+    bool watertight = false;
+    // ... or an exact B-Rep (STEP, SVG).
+    TopoDS_Shape brep;
+    Mesh display;
+    bool isMesh() const { return brep.IsNull(); }
+};
+
+// Both centre the geometry. Throw GeometryError for flat or invalid input.
+std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
+                                                   std::vector<std::uint32_t> triangles);
+std::shared_ptr<const ImportedModel> makeBrepModel(const TopoDS_Shape& shape);
+
+// Throws if the node cannot be built. Cheap for imported objects.
+void validate(const Node& node);
+
+// Build a group whose children are in parent coordinates, then move its origin
+// to the centre of the result. Does the expensive boolean only once.
+void centreGroup(Node& group);
+
 // B-Rep of the node before its own position/rotation/scale, centred on the
 // origin. Cached; rebuilt only when the geometry parameters change.
 const TopoDS_Shape& localShape(const Node& node);

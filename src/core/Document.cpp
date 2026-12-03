@@ -33,7 +33,7 @@ bool unchanged(const Node& a, const Node& b)
            a.cornerRadius == b.cornerRadius && a.sides == b.sides && a.wall == b.wall &&
            a.color == b.color && a.transparency == b.transparency && a.hole == b.hole &&
            a.visible == b.visible && a.locked == b.locked && a.op == b.op &&
-           a.children == b.children;
+           a.children == b.children && a.model == b.model;
 }
 
 // Express parent∘child as a single node transform. Fails if that needs shear.
@@ -131,7 +131,7 @@ void Document::commit(Nodes next)
 
 NodeId Document::add(Node node)
 {
-    localShape(node); // validate before it enters the document
+    validate(node); // check before it enters the document
     auto n = withFreshIds(node);
     Nodes next = nodes_;
     next.push_back(n);
@@ -177,7 +177,7 @@ Status Document::edit(const Ids& ids, const std::function<void(Node&)>& change)
                 if (!std::isfinite(copy->position[i]) || !std::isfinite(copy->rotation[i]) ||
                     !std::isfinite(copy->scale[i]) || std::abs(copy->scale[i]) < 1e-4)
                     throw GeometryError("That value is out of range.");
-            localShape(*copy);
+            validate(*copy);
             n = copy;
         }
     });
@@ -237,19 +237,7 @@ Status Document::group(const Ids& ids, GroupOp op, NodeId* result)
             break;
         }
 
-    const Status status = guarded([&] {
-        // First build in world coordinates to find the centre, then re-express
-        // the children relative to it.
-        const Vec3 center = exactBounds(localShape(*g)).center();
-        for (auto& child : g->children) {
-            auto moved = std::make_shared<Node>(*child);
-            moved->position = moved->position - center;
-            child = moved;
-        }
-        g->position = center;
-        g->cache.reset();
-        localShape(*g);
-    });
+    const Status status = guarded([&] { centreGroup(*g); });
     if (!status)
         return status;
 

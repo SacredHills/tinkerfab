@@ -11,7 +11,7 @@ namespace tf {
 
 using NodeId = std::uint64_t;
 
-enum class ShapeKind { Box, Sphere, Cylinder, Cone, Torus, Wedge, Pyramid, Roof, Tube, Polygon, Group };
+enum class ShapeKind { Box, Sphere, Cylinder, Cone, Torus, Wedge, Pyramid, Roof, Tube, Polygon, Group, Imported };
 enum class GroupOp { Combine, Intersect }; // Combine = union of solids minus union of holes
 
 struct Color {
@@ -20,6 +20,7 @@ struct Color {
 };
 
 struct GeometryCache; // defined in Geometry.cpp
+struct ImportedModel; // defined in Geometry.h
 
 // One object in the scene. Nodes are treated as immutable once they are in a
 // Document, so undo snapshots can share them.
@@ -42,6 +43,8 @@ struct Node {
     bool hole = false;
     bool visible = true;
     bool locked = false;
+
+    std::shared_ptr<const ImportedModel> model; // Imported: shared, never modified
 
     GroupOp op = GroupOp::Combine;
     std::vector<std::shared_ptr<const Node>> children; // in group-local coordinates

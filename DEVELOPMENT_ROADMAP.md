@@ -39,11 +39,14 @@ has tried this and agrees.
 - [x] Object browser (visibility, lock, rename, move up/down)
 - [~] Project settings: units, snap step, camera
 - [~] Version migration: newer files are refused; no old versions exist to migrate
-- [~] Import/export foundation: STL and STEP export only; **no import**
+- [~] Import/export: STL, OBJ, STEP, SVG import; STL, STEP export. Imported
+      meshes combine with holes only if watertight and at most 50,000 triangles,
+      and large ones are slow (about 6 s at 20,000 on a 2-core machine). STEP
+      colours and part names are dropped; SVG text and open lines are skipped
 
 ## Phase 4: 3D printing
 - [~] STL export (binary/ASCII; fixed mesh quality), STEP export
-- [ ] STL, 3MF, OBJ, STEP, IGES, SVG, DXF import
+- [~] STL, OBJ, STEP, SVG import (3MF, IGES, DXF not yet)
 - [ ] 3MF, OBJ, IGES export; export resolution settings
 - [ ] Mesh inspection and repair
 - [ ] Wall thickness, overhangs, volume/area/weight display, orientation tools
@@ -69,7 +72,6 @@ has tried this and agrees.
 
 ## Next tasks, in order
 1. Try the app by hand and fix whatever feels wrong in the handles and camera.
-2. STL and STEP import (adds an "imported" node kind that stores its B-Rep/mesh in
-   the project file).
+2. 3MF import and export.
 3. Move group booleans off the UI thread.
 4. Split, then geometry snapping and a measure tool.

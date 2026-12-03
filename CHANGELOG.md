@@ -14,5 +14,8 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- Import: STL and OBJ meshes, STEP solids, and SVG drawings (pulled up 3 mm,
+  then resize the height). File menu, toolbar button, Ctrl+I, or drag a file onto
+  the window. Project files are now version 2.
 - New rotation controls: curved arrows in the plane they turn, a degree dial on
   hover and while dragging, and click-to-type angles.

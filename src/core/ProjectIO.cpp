@@ -1,9 +1,12 @@
 #include "core/ProjectIO.h"
 
+#include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <Standard_Failure.hxx>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -28,6 +31,79 @@ Vec3 toVec(const json& j)
     return v;
 }
 
+const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// Arrays are stored as base64 of their little-endian bytes.
+template <class T>
+std::string pack(const std::vector<T>& values)
+{
+    const auto* bytes = reinterpret_cast<const unsigned char*>(values.data());
+    const size_t n = values.size() * sizeof(T);
+    std::string out;
+    out.reserve((n + 2) / 3 * 4);
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned v = bytes[i] << 16;
+        if (i + 1 < n)
+            v |= bytes[i + 1] << 8;
+        if (i + 2 < n)
+            v |= bytes[i + 2];
+        out += kBase64[v >> 18];
+        out += kBase64[(v >> 12) & 63];
+        out += i + 1 < n ? kBase64[(v >> 6) & 63] : '=';
+        out += i + 2 < n ? kBase64[v & 63] : '=';
+    }
+    return out;
+}
+
+template <class T>
+std::vector<T> unpack(const std::string& text)
+{
+    std::string bytes;
+    unsigned value = 0;
+    int bits = 0;
+    for (char c : text) {
+        if (c == '=')
+            break;
+        const char* at = std::strchr(kBase64, c);
+        if (!c || !at)
+            throw GeometryError("bad mesh data");
+        value = (value << 6) | static_cast<unsigned>(at - kBase64);
+        if ((bits += 6) >= 8)
+            bytes += static_cast<char>((value >> (bits -= 8)) & 255);
+    }
+    if (bytes.size() % sizeof(T))
+        throw GeometryError("bad mesh data");
+    std::vector<T> out(bytes.size() / sizeof(T));
+    if (!out.empty())
+        std::memcpy(out.data(), bytes.data(), bytes.size());
+    return out;
+}
+
+json writeModel(const ImportedModel& m)
+{
+    if (m.isMesh())
+        return {{"type", "mesh"}, {"vertices", pack(m.vertices)}, {"triangles", pack(m.triangles)}};
+    std::ostringstream brep;
+    brep.imbue(std::locale::classic());
+    BRepTools::Write(m.brep, brep);
+    return {{"type", "brep"}, {"data", brep.str()}};
+}
+
+std::shared_ptr<const ImportedModel> readModel(const json& j)
+{
+    if (j.at("type") == "mesh")
+        return makeMeshModel(unpack<float>(j.at("vertices").get<std::string>()),
+                             unpack<std::uint32_t>(j.at("triangles").get<std::string>()));
+    std::istringstream in(j.at("data").get<std::string>());
+    in.imbue(std::locale::classic());
+    TopoDS_Shape shape;
+    BRep_Builder builder;
+    BRepTools::Read(shape, in, builder);
+    if (shape.IsNull())
+        throw GeometryError("bad shape data");
+    return makeBrepModel(shape);
+}
+
 json write(const Node& n)
 {
     json j{{"name", n.name},
@@ -49,6 +125,8 @@ json write(const Node& n)
         j["cornerRadius"] = n.cornerRadius;
         j["sides"] = n.sides;
         j["wall"] = n.wall;
+        if (n.model)
+            j["model"] = writeModel(*n.model);
     }
     return j;
 }
@@ -84,6 +162,8 @@ std::shared_ptr<Node> read(const json& j, int depth)
         n->cornerRadius = j.value("cornerRadius", 0.0);
         n->sides = j.value("sides", 6);
         n->wall = j.value("wall", 2.0);
+        if (n->kind == ShapeKind::Imported)
+            n->model = readModel(j.at("model"));
     }
     return n;
 }
@@ -124,7 +204,7 @@ Status deserializeProject(const std::string& text, Document& doc, CameraState& c
         Document::Nodes nodes;
         for (const auto& object : j.at("objects")) {
             auto n = read(object, 0);
-            localShape(*n); // rebuild and validate the B-Rep
+            validate(*n); // rebuild and check the geometry
             nodes.push_back(n);
         }
         CameraState cam;

@@ -13,6 +13,12 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QDragEnterEvent>
+#include <QInputDialog>
+#include <QMimeData>
+#include <QTimer>
+#include <QUrl>
+#include "core/Import.h"
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
@@ -59,6 +65,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     treeDock_->hide();
     resizeDocks({libraryDock, propertiesDock}, {215, 260}, Qt::Horizontal);
 
+    setAcceptDrops(true);
     createActions();
     auto* view = menuBar()->actions().value(2)->menu();
     view->addSeparator();
@@ -135,6 +142,8 @@ void MainWindow::createActions()
     auto* openAction = make("open", "Open project…", "open", K::Open, [this] { openDialog(); });
     auto* saveAction = make("save", "Save", "save", K::Save, [this] { save(); });
     auto* saveAsAction = make("saveAs", "Save as…", nullptr, K::SaveAs, [this] { saveAs(); });
+    auto* importAction = make("import", "Import STL / SVG…", "import", K("Ctrl+I"),
+                              [this] { importDialog(); });
     auto* exportAction = make("export", "Export STL / STEP…", "export", K("Ctrl+E"),
                               [this] { exportDialog(false); });
     auto* exportSelected = make("exportSelection", "Export selection…", nullptr, K("Ctrl+Shift+E"),
@@ -255,7 +264,7 @@ void MainWindow::createActions()
     auto* file = menuBar()->addMenu("&File");
     file->addActions({newAction, openAction, saveAction, saveAsAction});
     file->addSeparator();
-    file->addActions({exportAction, exportSelected});
+    file->addActions({importAction, exportAction, exportSelected});
     file->addSeparator();
     file->addAction(quitAction);
     auto* edit = menuBar()->addMenu("&Edit");
@@ -280,6 +289,7 @@ void MainWindow::createActions()
             "Exact size: click a size label next to the object, type, press Enter\n"
             "Rotate: drag a curved arrow (15° steps; pull outward or hold Ctrl for 1°),\n"
             "or click the arrow and type the degrees\n\n"
+            "Import: File menu, the toolbar, or drop an STL, OBJ, STEP or SVG file on the window\n\n"
             "Make a hole: select an object, press Hole, then Group it with a solid.");
     });
 
@@ -302,7 +312,7 @@ void MainWindow::createActions()
     menuButton(alignMenu);
     menuButton(mirrorMenu);
     bar->addSeparator();
-    bar->addAction(exportAction);
+    bar->addActions({importAction, exportAction});
     auto* viewButton = new QToolButton;
     viewButton->setIcon(toolIcon("view"));
     viewButton->setToolTip("Camera views");
@@ -361,7 +371,9 @@ void MainWindow::updateActions()
 void MainWindow::groupSelection(GroupOp op)
 {
     NodeId id = 0;
+    QApplication::setOverrideCursor(Qt::WaitCursor); // detailed meshes take a while
     const Status s = doc_.group(viewport_->selection(), op, &id);
+    QApplication::restoreOverrideCursor();
     report(s);
     if (s)
         viewport_->setSelection({id});
@@ -479,6 +491,94 @@ bool MainWindow::saveAs()
         return true;
     path_ = previous;
     return false;
+}
+
+void MainWindow::importDialog()
+{
+    importPaths(QFileDialog::getOpenFileNames(
+        this, "Import", {},
+        "Models and drawings (*.stl *.obj *.step *.stp *.svg);;All files (*)"));
+}
+
+void MainWindow::importPaths(const QStringList& paths)
+{
+    for (const QString& path : paths) {
+        double unit = 1.0;
+        if (importNeedsUnits(toPath(path))) {
+            const QStringList names{"Millimeters (most common)", "Centimeters", "Inches", "Feet"};
+            const double sizes[] = {1, 10, 25.4, 304.8};
+            bool ok = false;
+            const QString choice = QInputDialog::getItem(
+                this, "Import units",
+                QFileInfo(path).fileName() +
+                    " does not say what units it uses.\nIts numbers are in:",
+                names, 0, false, &ok);
+            if (!ok)
+                continue;
+            unit = sizes[names.indexOf(choice)];
+        }
+        importModel(path, unit);
+    }
+}
+
+bool MainWindow::importModel(const QString& path, double unitMm)
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    try {
+        ImportResult result = importFile(toPath(path), {unitMm, 3.0});
+        Node& n = result.node;
+        // Arrive in the middle of what is on screen.
+        const double step = doc_.snapStep > 0 ? doc_.snapStep : 1;
+        n.position.x = std::round(viewport_->camera().target.x / step) * step;
+        n.position.y = std::round(viewport_->camera().target.y / step) * step;
+        const Vec3 size = n.size;
+        const NodeId id = doc_.add(n);
+        QApplication::restoreOverrideCursor();
+        viewport_->setSelection({id});
+        viewport_->frame(true);
+        const double per = millimetersPer(doc_.units);
+        QString text = QString::fromUtf8("Imported %1: %2 \u00d7 %3 \u00d7 %4 %5")
+                           .arg(QFileInfo(path).fileName())
+                           .arg(size.x / per, 0, 'g', 4)
+                           .arg(size.y / per, 0, 'g', 4)
+                           .arg(size.z / per, 0, 'g', 4)
+                           .arg(unitSuffix(doc_.units));
+        if (!result.note.empty())
+            text += ". " + QString::fromStdString(result.note);
+        viewport_->showMessage(text);
+        return true;
+    } catch (const std::exception& e) {
+        QApplication::restoreOverrideCursor();
+        spdlog::warn("import failed: {}", e.what());
+        QMessageBox::warning(this, "Could not import", QString::fromUtf8(e.what()));
+        return false;
+    }
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* e)
+{
+    for (const QUrl& url : e->mimeData()->urls())
+        if (url.isLocalFile())
+            e->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* e)
+{
+    QStringList paths;
+    for (const QUrl& url : e->mimeData()->urls())
+        if (url.isLocalFile())
+            paths << url.toLocalFile();
+    e->acceptProposedAction();
+    // Return from the drop before opening dialogs.
+    QTimer::singleShot(0, this, [this, paths] {
+        for (const QString& path : paths)
+            if (path.endsWith(".cadproj", Qt::CaseInsensitive)) {
+                if (maybeDiscard())
+                    openFile(path);
+                return;
+            }
+        importPaths(paths);
+    });
 }
 
 void MainWindow::exportDialog(bool selectionOnly)

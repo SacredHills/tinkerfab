@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "core/Import.h"
 #include "app/Theme.h"
 
 #include <QApplication>
@@ -36,6 +37,8 @@ int main(int argc, char** argv)
             const std::filesystem::path out(arguments.at(2).toStdU16String());
             tf::exportStl(probe.document().nodes(), out / "smoke.stl", false);
             tf::exportStep(probe.document().nodes(), out / "smoke.step");
+            probe.document().add(tf::importFile(out / "smoke.stl").node);
+            probe.document().add(tf::importFile(out / "smoke.step").node);
             probe.document().markSaved();
             return 0;
         } catch (const std::exception& e) {

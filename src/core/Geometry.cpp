@@ -12,6 +12,7 @@
 #include <gp_Elips.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -41,7 +42,9 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <gp_Pln.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp_GTrsf.hxx>
@@ -54,6 +57,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <sstream>
 
 namespace tf {
@@ -84,10 +88,19 @@ void writeKey(const Node& n, std::ostream& os)
             os << c->hole << '|';
         }
         os << '}';
+    } else if (n.kind == ShapeKind::Imported) {
+        os << n.size.x << ',' << n.size.y << ',' << n.size.z << ','
+           << (n.model ? n.model->serial : 0);
     } else {
         os << n.size.x << ',' << n.size.y << ',' << n.size.z << ',' << n.cornerRadius << ','
            << n.sides << ',' << n.wall;
     }
+}
+
+std::uint64_t nextMeshSerial()
+{
+    static std::atomic<std::uint64_t> serial{0};
+    return ++serial;
 }
 
 TopoDS_Shape stretched(const TopoDS_Shape& s, const Vec3& f)
@@ -239,6 +252,7 @@ TopoDS_Shape buildPrimitive(const Node& n)
         return BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, h)).Shape();
     }
     case ShapeKind::Group:
+    case ShapeKind::Imported:
         break;
     }
     throw GeometryError("Unknown shape.");
@@ -254,10 +268,149 @@ TopoDS_Shape runBoolean(const TopoDS_Shape& object, const std::vector<TopoDS_Sha
         toolList.Append(t);
     op.SetArguments(arguments);
     op.SetTools(toolList);
+    op.SetRunParallel(true);
+    op.SetUseOBB(true);
     op.Build();
     if (!op.IsDone() || op.HasErrors())
         throw GeometryError("These shapes could not be combined. Try moving them slightly.");
     return op.Shape();
+}
+
+// Size relative to the file's.
+Vec3 importFactor(const Node& n)
+{
+    return {n.size.x / n.model->size.x, n.size.y / n.model->size.y, n.size.z / n.model->size.z};
+}
+
+// One planar face per triangle, sharing vertices and edges. Separate pieces
+// become separate solids; inward-facing pieces are cavities.
+TopoDS_Shape meshShape(const ImportedModel& m, const Vec3& f)
+{
+    BRep_Builder builder;
+    const size_t vertexCount = m.vertices.size() / 3, count = m.triangles.size() / 3;
+    std::vector<gp_Pnt> points;
+    std::vector<TopoDS_Vertex> vertices;
+    points.reserve(vertexCount);
+    for (size_t i = 0; i < vertexCount; ++i) {
+        points.emplace_back(m.vertices[3 * i] * f.x, m.vertices[3 * i + 1] * f.y,
+                            m.vertices[3 * i + 2] * f.z);
+        vertices.push_back(BRepBuilderAPI_MakeVertex(points.back()));
+    }
+
+    // Connected pieces (union-find over shared vertices).
+    std::vector<std::uint32_t> parent(vertexCount);
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto root = [&](std::uint32_t v) {
+        while (parent[v] != v)
+            v = parent[v] = parent[parent[v]];
+        return v;
+    };
+    for (size_t t = 0; t < count; ++t)
+        for (int k = 1; k < 3; ++k)
+            parent[root(m.triangles[3 * t + k])] = root(m.triangles[3 * t]);
+
+    struct Piece {
+        TopoDS_Shell shell;
+        double volume = 0; // signed
+        Bounds bounds;
+    };
+    std::map<std::uint32_t, Piece> pieces;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, TopoDS_Edge> edges;
+    for (size_t t = 0; t < count; ++t) {
+        const std::uint32_t* v = &m.triangles[3 * t];
+        const gp_Pnt &a = points[v[0]], &b = points[v[1]], &c = points[v[2]];
+        const gp_Vec normal = gp_Vec(a, b).Crossed(gp_Vec(a, c));
+        if (normal.Magnitude() < 1e-12)
+            continue;
+        TopoDS_Wire wire;
+        builder.MakeWire(wire);
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t from = v[k], to = v[(k + 1) % 3];
+            const auto key = std::minmax(from, to);
+            auto it = edges.find(key);
+            if (it == edges.end())
+                it = edges.emplace(key, BRepBuilderAPI_MakeEdge(vertices[key.first],
+                                                                vertices[key.second]))
+                         .first;
+            builder.Add(wire, from < to ? it->second : TopoDS::Edge(it->second.Reversed()));
+        }
+        wire.Closed(true);
+        Piece& piece = pieces[root(v[0])];
+        if (piece.shell.IsNull())
+            builder.MakeShell(piece.shell);
+        builder.Add(piece.shell,
+                    BRepBuilderAPI_MakeFace(gp_Pln(a, gp_Dir(normal)), wire, true).Face());
+        piece.volume += a.XYZ().Dot(b.XYZ().Crossed(c.XYZ())) / 6;
+        for (const gp_Pnt* p : {&a, &b, &c})
+            piece.bounds.add(Vec3{p->X(), p->Y(), p->Z()});
+    }
+    if (pieces.empty())
+        throw GeometryError("The mesh has no usable triangles.");
+
+    TopoDS_Compound compound;
+    builder.MakeCompound(compound);
+    if (!m.watertight) {
+        for (auto& [key, piece] : pieces)
+            builder.Add(compound, piece.shell);
+        return compound;
+    }
+    // A file whose triangles all face inwards is simply inside out.
+    if (std::all_of(pieces.begin(), pieces.end(),
+                    [](const auto& p) { return p.second.volume < 0; }))
+        for (auto& [key, piece] : pieces) {
+            piece.shell.Reverse();
+            piece.volume = -piece.volume;
+        }
+    std::vector<std::pair<const Piece*, TopoDS_Solid>> solids;
+    for (auto& [key, piece] : pieces) {
+        if (piece.volume < 0)
+            continue;
+        piece.shell.Closed(true);
+        TopoDS_Solid solid;
+        builder.MakeSolid(solid);
+        builder.Add(solid, piece.shell);
+        solids.emplace_back(&piece, solid);
+    }
+    for (auto& [key, cavity] : pieces) {
+        if (cavity.volume >= 0)
+            continue;
+        std::pair<const Piece*, TopoDS_Solid>* owner = nullptr;
+        for (auto& s : solids) {
+            bool contains = true;
+            for (int i = 0; i < 3; ++i)
+                contains &= s.first->bounds.min[i] <= cavity.bounds.min[i] &&
+                            s.first->bounds.max[i] >= cavity.bounds.max[i];
+            if (contains && (!owner || s.first->volume < owner->first->volume))
+                owner = &s;
+        }
+        if (owner) {
+            cavity.shell.Closed(true);
+            builder.Add(owner->second, cavity.shell);
+        }
+    }
+    for (auto& s : solids)
+        builder.Add(compound, s.second);
+    return compound;
+}
+
+TopoDS_Shape buildImported(const Node& n)
+{
+    const Vec3 f = importFactor(n);
+    if (n.model->isMesh())
+        return meshShape(*n.model, f);
+    const bool original = length(f - Vec3{1, 1, 1}) < 1e-9;
+    return original ? n.model->brep : stretched(n.model->brep, f);
+}
+
+// Imported meshes that cannot take part in booleans, with the reason.
+void checkCombinable(const Node& n)
+{
+    if (n.kind != ShapeKind::Imported || !n.model->isMesh())
+        return;
+    if (!n.model->watertight)
+        throw GeometryError("\"" + n.name + "\" is a mesh with gaps, so it cannot be combined.");
+    if (n.model->triangles.size() / 3 > kMaxBooleanTriangles)
+        throw GeometryError("\"" + n.name + "\" has too many triangles to combine (limit 50,000).");
 }
 
 TopoDS_Shape buildGroup(const Node& n)
@@ -265,6 +418,8 @@ TopoDS_Shape buildGroup(const Node& n)
     if (n.children.empty())
         throw GeometryError("A group needs at least one object.");
     std::vector<TopoDS_Shape> solids, holes;
+    for (const auto& c : n.children)
+        checkCombinable(*c);
     for (const auto& c : n.children)
         (c->hole && n.op == GroupOp::Combine ? holes : solids).push_back(worldShape(*c));
     if (solids.empty()) // a group made only of holes acts as one bigger hole
@@ -286,9 +441,10 @@ TopoDS_Shape buildGroup(const Node& n)
                                 : "The holes would remove everything, so nothing would be left.");
     ShapeUpgrade_UnifySameDomain unify(result);
     unify.Build();
+    // Checking is the slowest step for faceted shapes, so check only once.
     if (isValidSolid(unify.Shape()))
         result = unify.Shape();
-    if (!isValidSolid(result))
+    else if (!isValidSolid(result))
         throw GeometryError("Combining these shapes produced a broken solid, so it was cancelled.");
     return result;
 }
@@ -303,6 +459,17 @@ GeometryCache& cacheFor(const Node& n)
 
     auto cache = std::make_shared<GeometryCache>();
     cache->key = os.str();
+    if (n.kind == ShapeKind::Imported) { // the B-Rep is only built when asked for
+        if (!n.model)
+            throw GeometryError("The imported shape is missing its data.");
+        for (int i = 0; i < 3; ++i)
+            if (!std::isfinite(n.size[i]) || n.size[i] < kMinSize || n.size[i] > 1e5)
+                throw GeometryError("Sizes must be between 0.01 mm and 100 000 mm.");
+        cache->bounds.add(n.size * -0.5);
+        cache->bounds.add(n.size * 0.5);
+        n.cache = cache;
+        return *n.cache;
+    }
     try {
         cache->shape = n.isGroup() ? buildGroup(n) : buildPrimitive(n);
     } catch (const Standard_Failure&) {
@@ -318,12 +485,6 @@ GeometryCache& cacheFor(const Node& n)
     }
     n.cache = cache; // only replaced after a successful build
     return *n.cache;
-}
-
-std::uint64_t nextMeshSerial()
-{
-    static std::atomic<std::uint64_t> serial{0};
-    return ++serial;
 }
 
 Mesh tessellate(const TopoDS_Shape& source, const Bounds& bounds)
@@ -371,10 +532,31 @@ Mesh tessellate(const TopoDS_Shape& source, const Bounds& bounds)
         }
     }
 
+    TopTools_IndexedDataMapOfShapeListOfShape faces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces);
+    TopTools_IndexedMapOfShape allFaces;
+    TopExp::MapShapes(shape, TopAbs_FACE, allFaces);
+    const bool faceted = allFaces.Extent() > 100;
+    auto planeNormal = [](const TopoDS_Shape& f) -> std::optional<gp_Dir> {
+        const BRepAdaptor_Surface surface(TopoDS::Face(f));
+        if (surface.GetType() != GeomAbs_Plane)
+            return std::nullopt;
+        gp_Dir d = surface.Plane().Axis().Direction();
+        if (f.Orientation() == TopAbs_REVERSED)
+            d.Reverse();
+        return d;
+    };
+
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(shape, TopAbs_EDGE, edges);
     for (int i = 1; i <= edges.Extent(); ++i) {
         const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+        if (faceted && faces.Contains(edge) && faces.FindFromKey(edge).Extent() == 2) {
+            const auto a = planeNormal(faces.FindFromKey(edge).First());
+            const auto b = planeNormal(faces.FindFromKey(edge).Last());
+            if (a && b && std::abs(a->Dot(*b)) > 0.87)
+                continue;
+        }
         if (BRep_Tool::Degenerated(edge))
             continue;
         const BRepAdaptor_Curve curve(edge);
@@ -394,9 +576,31 @@ bool scalable(const Node& n)
     case ShapeKind::Box: return n.cornerRadius <= 1e-6;
     case ShapeKind::Torus:
     case ShapeKind::Tube:
-    case ShapeKind::Group: return false;
+    case ShapeKind::Group:
+    case ShapeKind::Imported: return false;
     default: return true;
     }
+}
+
+Mesh stretchedCopy(const Mesh& source, const Vec3& f)
+{
+    Mesh mesh = source;
+    mesh.serial = nextMeshSerial();
+    for (size_t i = 0; i < mesh.positions.size(); i += 3) {
+        const Vec3 normal = normalized(
+            {mesh.normals[i] / f.x, mesh.normals[i + 1] / f.y, mesh.normals[i + 2] / f.z});
+        for (int k = 0; k < 3; ++k) {
+            mesh.positions[i + k] *= float(f[k]);
+            mesh.normals[i + k] = float(normal[k]);
+        }
+    }
+    for (size_t i = 0; i < mesh.edges.size(); ++i)
+        mesh.edges[i] *= float(f[int(i % 3)]);
+    for (int k = 0; k < 3; ++k) {
+        mesh.bounds.min[k] *= f[k];
+        mesh.bounds.max[k] *= f[k];
+    }
+    return mesh;
 }
 
 Mesh stretchedUnitMesh(const Node& n)
@@ -415,24 +619,7 @@ Mesh stretchedUnitMesh(const Node& n)
         it = units.emplace(key, tessellate(c.shape, c.bounds)).first;
     }
 
-    Mesh mesh = it->second;
-    mesh.serial = nextMeshSerial();
-    const Vec3 f = n.size * (1 / kUnit);
-    for (size_t i = 0; i < mesh.positions.size(); i += 3) {
-        const Vec3 normal = normalized(
-            {mesh.normals[i] / f.x, mesh.normals[i + 1] / f.y, mesh.normals[i + 2] / f.z});
-        for (int k = 0; k < 3; ++k) {
-            mesh.positions[i + k] *= float(f[k]);
-            mesh.normals[i + k] = float(normal[k]);
-        }
-    }
-    for (size_t i = 0; i < mesh.edges.size(); ++i)
-        mesh.edges[i] *= float(f[int(i % 3)]);
-    for (int k = 0; k < 3; ++k) {
-        mesh.bounds.min[k] *= f[k];
-        mesh.bounds.max[k] *= f[k];
-    }
-    return mesh;
+    return stretchedCopy(it->second, n.size * (1 / kUnit));
 }
 
 bool allFacesPlanar(const TopoDS_Shape& shape)
@@ -471,14 +658,138 @@ std::string utf8(const std::filesystem::path& p)
 const TopoDS_Shape& localShape(const Node& node)
 {
     GeometryCache& c = cacheFor(node);
+    if (c.shape.IsNull() && node.kind == ShapeKind::Imported) {
+        try {
+            c.shape = buildImported(node);
+        } catch (const Standard_Failure&) {
+            throw GeometryError("The geometry kernel could not build this shape.");
+        }
+    }
     return c.shape;
+}
+
+void centreGroup(Node& group)
+{
+    const GeometryCache& built = cacheFor(group);
+    const Vec3 centre = built.bounds.center();
+    auto cache = std::make_shared<GeometryCache>();
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(-centre.x, -centre.y, -centre.z));
+    cache->shape = built.shape.Moved(TopLoc_Location(move));
+    cache->bounds.add(built.bounds.min - centre);
+    cache->bounds.add(built.bounds.max - centre);
+    for (auto& child : group.children) {
+        auto moved = std::make_shared<Node>(*child);
+        moved->position = moved->position - centre;
+        child = moved;
+    }
+    group.position = centre;
+    std::ostringstream key;
+    key.precision(17);
+    writeKey(group, key);
+    cache->key = key.str();
+    group.cache = cache;
+}
+
+void validate(const Node& node)
+{
+    cacheFor(node);
+}
+
+std::shared_ptr<const ImportedModel> makeMeshModel(std::vector<float> vertices,
+                                                   std::vector<std::uint32_t> triangles)
+{
+    auto m = std::make_shared<ImportedModel>();
+    const size_t vertexCount = vertices.size() / 3;
+    if (vertices.size() % 3 || triangles.size() % 3 || triangles.empty() ||
+        triangles.size() / 3 > 1'000'000)
+        throw GeometryError("The mesh data is damaged.");
+    Bounds bounds;
+    for (std::uint32_t i : triangles) {
+        if (i >= vertexCount)
+            throw GeometryError("The mesh data is damaged.");
+        bounds.add(Vec3{vertices[3 * i], vertices[3 * i + 1], vertices[3 * i + 2]});
+    }
+    m->size = bounds.size();
+    for (int k = 0; k < 3; ++k)
+        if (!std::isfinite(m->size[k]) || m->size[k] < kMinSize || m->size[k] > 1e5)
+            throw GeometryError("The model is flat or its size is out of range. "
+                                "Try a different unit.");
+    const Vec3 centre = (bounds.min + bounds.max) * 0.5;
+    for (size_t i = 0; i < vertices.size(); ++i)
+        vertices[i] = float(vertices[i] - centre[int(i % 3)]);
+
+    // Watertight: every edge is walked once in each direction.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<int, int>> uses;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Vec3>> normals;
+    Mesh& mesh = m->display;
+    mesh.serial = nextMeshSerial();
+    auto point = [&](std::uint32_t i) {
+        return Vec3{vertices[3 * i], vertices[3 * i + 1], vertices[3 * i + 2]};
+    };
+    for (size_t t = 0; t < triangles.size(); t += 3) {
+        const Vec3 a = point(triangles[t]), b = point(triangles[t + 1]),
+                   c = point(triangles[t + 2]);
+        const Vec3 normal = normalized(cross(b - a, c - a));
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 p = point(triangles[t + k]);
+            for (int d = 0; d < 3; ++d) {
+                mesh.positions.push_back(float(p[d]));
+                mesh.normals.push_back(float(normal[d]));
+            }
+            mesh.bounds.add(p);
+            const std::uint32_t from = triangles[t + k], to = triangles[t + (k + 1) % 3];
+            const auto key = std::minmax(from, to);
+            auto& use = uses[key];
+            ++(from < to ? use.first : use.second);
+            normals[key].push_back(normal);
+        }
+    }
+    m->watertight = std::all_of(uses.begin(), uses.end(), [](const auto& u) {
+        return u.second.first == 1 && u.second.second == 1;
+    });
+    for (const auto& [key, n] : normals)
+        if (n.size() != 2 || dot(n[0], n[1]) < 0.87) // outline sharp edges only
+            for (std::uint32_t i : {key.first, key.second})
+                for (int d = 0; d < 3; ++d)
+                    mesh.edges.push_back(vertices[3 * i + d]);
+
+    m->vertices = std::move(vertices);
+    m->triangles = std::move(triangles);
+    m->serial = nextMeshSerial();
+    return m;
+}
+
+std::shared_ptr<const ImportedModel> makeBrepModel(const TopoDS_Shape& shape)
+{
+    const Bounds bounds = exactBounds(shape);
+    auto m = std::make_shared<ImportedModel>();
+    m->size = bounds.size();
+    for (int k = 0; k < 3; ++k)
+        if (!std::isfinite(m->size[k]) || m->size[k] < kMinSize || m->size[k] > 1e5)
+            throw GeometryError("The model is flat or its size is out of range.");
+    Affine centre;
+    centre.translation = (bounds.min + bounds.max) * -0.5;
+    m->brep = applyAffine(shape, centre);
+    Bounds centred;
+    centred.add(m->size * -0.5);
+    centred.add(m->size * 0.5);
+    m->display = tessellate(m->brep, centred);
+    if (m->display.positions.empty())
+        throw GeometryError("The shape has no visible surface.");
+    m->serial = nextMeshSerial();
+    return m;
 }
 
 const Mesh& localMesh(const Node& node)
 {
     GeometryCache& c = cacheFor(node);
-    if (!c.mesh)
-        c.mesh = scalable(node) ? stretchedUnitMesh(node) : tessellate(c.shape, c.bounds);
+    if (!c.mesh) {
+        if (node.kind == ShapeKind::Imported)
+            c.mesh = stretchedCopy(node.model->display, importFactor(node));
+        else
+            c.mesh = scalable(node) ? stretchedUnitMesh(node) : tessellate(c.shape, c.bounds);
+    }
     return *c.mesh;
 }
 
@@ -638,7 +949,24 @@ Bounds worldBounds(const Node& node)
     default: break;
     }
 
-    if (allFacesPlanar(c.shape)) { // every extreme is a mesh vertex
+    // Imports are measured from their triangles (the B-Rep may not exist yet),
+    // once per orientation because they can be very detailed.
+    if (node.kind == ShapeKind::Imported) {
+        if (!c.rotated || c.rotated->first.m != m.m) {
+            Bounds turned;
+            const Mesh& mesh = localMesh(node);
+            for (size_t i = 0; i < mesh.positions.size(); i += 3)
+                turned.add(m * Vec3{mesh.positions[i], mesh.positions[i + 1],
+                                    mesh.positions[i + 2]});
+            c.rotated = {m, turned};
+        }
+        out.add(node.position + c.rotated->second.min);
+        out.add(node.position + c.rotated->second.max);
+        return out;
+    }
+
+    // Every extreme of a flat-faced shape is a mesh vertex.
+    if (allFacesPlanar(c.shape)) {
         const Mesh& mesh = localMesh(node);
         for (size_t i = 0; i < mesh.positions.size(); i += 3)
             out.add(node.position +
@@ -689,7 +1017,7 @@ double volume(const TopoDS_Shape& shape)
 bool isValidSolid(const TopoDS_Shape& shape)
 {
     return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More() &&
-           BRepCheck_Analyzer(shape).IsValid();
+           BRepCheck_Analyzer(shape, true, true).IsValid(); // parallel
 }
 
 std::optional<double> intersectRay(const Node& node, const Vec3& origin, const Vec3& dir)
