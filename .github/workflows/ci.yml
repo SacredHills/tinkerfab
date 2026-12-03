@@ -42,6 +42,11 @@ jobs:
           cache-environment: true
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+      # The conda libraries use conda's libc++, so the app has to be built with the
+      # matching compiler. With Apple's, passing a stream to OCCT crashes.
+      - if: runner.os == 'macOS'
+        run: micromamba install -y -n tinkerfab -c conda-forge cxx-compiler
+        shell: bash -el {0}
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build

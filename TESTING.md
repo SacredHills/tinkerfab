@@ -29,3 +29,7 @@ test.
 
 Not covered by automation: file dialogs, the recovery prompt, high-DPI screens,
 and how the controls feel with a real mouse or trackpad.
+
+On macOS with conda-forge libraries, also install `cxx-compiler` into the
+environment and build with it. Apple's compiler mixes two copies of libc++, which
+crashes when OCCT reads or writes a stream.
