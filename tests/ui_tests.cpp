@@ -17,6 +17,8 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QProgressDialog>
+#include <QTimer>
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTest>
@@ -360,6 +362,42 @@ TEST_F(Ui, ImportingSeveralObjectsKeepsTheirLayoutAsOneUndoStep)
     EXPECT_NEAR(doc().nodes()[1]->position.x - doc().nodes()[0]->position.x, 50, 1e-3);
     window.action("undo")->trigger();
     EXPECT_TRUE(doc().nodes().empty());
+}
+
+TEST_F(Ui, SlowGroupingShowsACancelBoxAndCancellingChangesNothing)
+{
+    // Enough curved holes that combining takes comfortably longer than a poll.
+    const auto plate = addCube();
+    Document::Ids ids{plate->id};
+    for (int x = -6; x <= 6; x += 3)
+        for (int y = -6; y <= 6; y += 3) {
+            Node pin = makeShape("sphere");
+            pin.size = {2.5, 2.5, 2.5};
+            pin.position = {double(x), double(y), 20};
+            pin.hole = true;
+            ids.insert(doc().add(pin));
+        }
+    const auto before = doc().nodes();
+    view().setSelection(ids);
+    window.slowGroupDelayMs = 0;
+
+    bool seen = false;
+    QTimer press;
+    QObject::connect(&press, &QTimer::timeout, [&] {
+        if (auto* box = window.findChild<QProgressDialog*>("combining")) {
+            seen = true;
+            press.stop();
+            box->cancel();
+        }
+    });
+    press.start(1);
+    window.action("group")->trigger();
+    EXPECT_TRUE(seen);
+    EXPECT_EQ(doc().nodes(), before);
+
+    // Left alone, it finishes.
+    window.action("group")->trigger();
+    EXPECT_EQ(doc().nodes().size(), 1u);
 }
 
 TEST_F(Ui, TypingExactValuesChangesTheModel)

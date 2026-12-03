@@ -4,7 +4,10 @@
 #include <QLockFile>
 #include <QMainWindow>
 
+#include <future>
+
 class QAction;
+class QProgressDialog;
 class QComboBox;
 class QDockWidget;
 
@@ -29,6 +32,8 @@ public:
     QAction* action(const QString& name) const;
 
     bool openFile(const QString& path);
+    // How long a group may take before the Cancel box appears.
+    int slowGroupDelayMs = 400;
     // Add a file's shape to the scene, selected and in view.
     bool importModel(const QString& path, double unitMm = 1.0);
     // As above, asking for units first where the file has none.
@@ -57,10 +62,15 @@ private:
     void copy();
     void paste();
     void groupSelection(GroupOp op);
+    // Build a planned group on another thread, showing a Cancel box if it is
+    // slow. False if the person gave up on it.
+    bool buildInBackground(const std::shared_ptr<PendingGroup>& pending, Status& status);
     void ungroupSelection();
     void dropToFloor();
 
     Document doc_;
+    std::vector<std::future<Status>> abandoned_; // cancelled work still finishing
+    bool grouping_ = false;
     Viewport* viewport_;
     PropertiesPanel* properties_;
     ShapeLibrary* library_;

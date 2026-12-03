@@ -399,7 +399,8 @@ TopoDS_Shape buildImported(const Node& n)
     if (n.model->isMesh())
         return meshShape(*n.model, f);
     const bool original = length(f - Vec3{1, 1, 1}) < 1e-9;
-    return original ? n.model->brep : stretched(n.model->brep, f);
+    // Always a copy: booleans may run on another thread and adjust tolerances.
+    return original ? BRepBuilderAPI_Copy(n.model->brep).Shape() : stretched(n.model->brep, f);
 }
 
 // Imported meshes that cannot take part in booleans, with the reason.

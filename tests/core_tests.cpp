@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <thread>
 
 using namespace tf;
 namespace fs = std::filesystem;
@@ -748,4 +749,32 @@ TEST(ThreeMf, BadPackagesAreRefused)
     cut.erase(10, 20);
     writeText(dir.path / "b.3mf", cut);
     EXPECT_THROW(importFile(dir.path / "b.3mf"), GeometryError);
+}
+
+TEST(Grouping, BuildingOnAnotherThreadNeverTouchesTheLiveObjects)
+{
+    Document doc;
+    const NodeId a = doc.add(shape("cube", {0, 0, 10}, {20, 20, 20}));
+    Node pin = shape("cylinder", {0, 0, 10}, {6, 6, 40});
+    pin.hole = true;
+    const NodeId b = doc.add(pin);
+    const auto before = doc.nodes();
+
+    PendingGroup pending;
+    ASSERT_TRUE(doc.planGroup({a, b}, GroupOp::Combine, pending));
+    for (size_t i = 0; i < before.size(); ++i)
+        EXPECT_NE(pending.group->children[i], before[i]);
+    Status built;
+    std::thread([&] { built = Document::buildGroup(pending); }).join();
+    ASSERT_TRUE(built) << built.message;
+    EXPECT_EQ(doc.nodes(), before) << "nothing changes until it is committed";
+
+    // Editing a member meanwhile voids the result.
+    ASSERT_TRUE(doc.edit({a}, [](Node& n) { n.position.x = 1; }));
+    EXPECT_FALSE(doc.commitGroup(pending));
+    EXPECT_EQ(doc.nodes().size(), 2u);
+    doc.undo();
+    NodeId g = 0;
+    ASSERT_TRUE(doc.commitGroup(pending, &g));
+    EXPECT_NEAR(nodeVolume(*doc.find(g)), 8000 - kPi * 9 * 20, 1e-3);
 }

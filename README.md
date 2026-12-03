@@ -18,11 +18,12 @@ built yet; see [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) for exactly what
 - Measure between any two points, and line objects up by dragging them
 - Text shapes in any installed font; change the words, font or letter size later,
   or make it a hole and group it to engrave
-- Import STL, OBJ, STEP and SVG (File → Import, Ctrl+I, or drop a file on the
+- Import STL, OBJ, 3MF, STEP and SVG (File → Import, Ctrl+I, or drop a file on the
   window). SVG drawings arrive 3 mm thick; click the height label to change it.
   Meshes can be cut with holes if they are watertight and at most 50,000
-  triangles; detailed ones take several seconds
-- Export STL (binary or text) and STEP
+  triangles; detailed ones take several seconds (in the
+  background, with Cancel)
+- Export STL (binary or text), 3MF and STEP
 
 ## Download for Windows (64-bit)
 

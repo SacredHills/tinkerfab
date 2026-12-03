@@ -21,6 +21,13 @@ enum class AlignMode { Min, Center, Max };
 
 // The scene plus its undo history. Every mutating call is transactional: it
 // either succeeds completely or leaves the document untouched.
+// A group on its way: the slow geometry can be built on another thread because
+// `group` is a private copy of the members.
+struct PendingGroup {
+    std::shared_ptr<Node> group;
+    std::vector<NodePtr> members;
+};
+
 class Document {
 public:
     using Nodes = std::vector<NodePtr>;
@@ -38,6 +45,10 @@ public:
     Status remove(const Ids& ids);
     std::vector<NodeId> duplicate(const Ids& ids, const Vec3& offset);
     Status group(const Ids& ids, GroupOp op, NodeId* result = nullptr);
+    // group() in three steps. Only build() may run off the main thread.
+    Status planGroup(const Ids& ids, GroupOp op, PendingGroup& pending) const;
+    static Status buildGroup(PendingGroup& pending);
+    Status commitGroup(const PendingGroup& pending, NodeId* result = nullptr);
     Status ungroup(NodeId id, std::vector<NodeId>* released = nullptr);
     Status align(const Ids& ids, int axis, AlignMode mode);
     Status distribute(const Ids& ids, int axis);

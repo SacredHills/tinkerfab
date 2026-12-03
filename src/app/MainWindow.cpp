@@ -13,6 +13,8 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QCheckBox>
+#include <QEventLoop>
+#include <QProgressDialog>
 #include <QFileDialog>
 #include <QDragEnterEvent>
 #include <QInputDialog>
@@ -389,12 +391,66 @@ void MainWindow::updateActions()
     enable("ungroup", group);
 }
 
+bool MainWindow::buildInBackground(const std::shared_ptr<PendingGroup>& pending, Status& status)
+{
+    // The thread owns a share of the data, so giving up on it is safe.
+    std::future<Status> work =
+        std::async(std::launch::async, [pending] { return Document::buildGroup(*pending); });
+    auto ready = [&work] {
+        return work.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    };
+
+    // Most groups are instant: only show a box for the slow ones.
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    work.wait_for(std::chrono::milliseconds(slowGroupDelayMs));
+    QApplication::restoreOverrideCursor();
+    if (!ready()) {
+        QProgressDialog box("Combining shapes…\nDetailed meshes can take a while.", "Cancel", 0, 0,
+                            this);
+        box.setObjectName("combining");
+        box.setWindowTitle("Group");
+        box.setWindowModality(Qt::ApplicationModal);
+        box.setMinimumDuration(0);
+        box.setAutoReset(false);
+        box.setAutoClose(false);
+        QEventLoop loop;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (ready())
+                loop.quit();
+        });
+        connect(&box, &QProgressDialog::canceled, &loop, &QEventLoop::quit);
+        poll.start(50);
+        box.show();
+        loop.exec();
+        if (box.wasCanceled()) {
+            abandoned_.push_back(std::move(work));
+            return false;
+        }
+    }
+    status = work.get();
+    return true;
+}
+
 void MainWindow::groupSelection(GroupOp op)
 {
+    std::erase_if(abandoned_, [](std::future<Status>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    if (grouping_)
+        return;
+    auto pending = std::make_shared<PendingGroup>();
+    Status s = doc_.planGroup(viewport_->selection(), op, *pending);
+    if (!s)
+        return report(s);
+    grouping_ = true;
+    const bool finished = buildInBackground(pending, s);
+    grouping_ = false;
+    if (!finished)
+        return viewport_->showMessage("Cancelled. Nothing was changed.");
     NodeId id = 0;
-    QApplication::setOverrideCursor(Qt::WaitCursor); // detailed meshes take a while
-    const Status s = doc_.group(viewport_->selection(), op, &id);
-    QApplication::restoreOverrideCursor();
+    if (s)
+        s = doc_.commitGroup(*pending, &id);
     report(s);
     if (s)
         viewport_->setSelection({id});

@@ -14,6 +14,9 @@ export. Windows installer and portable zip built by CI.
 - Gunmetal grey theme and selectable 3D view background colour.
 - The object's height is shown, and typed, beside the top height handle. Height
   above the ground is set with the up arrow or "Z (bottom)".
+- 3MF import and export (several objects, names and colours on export).
+- Grouping runs in the background: the window stays responsive and a slow one can
+  be cancelled.
 - Measure tool (M): distance and X/Y/Z between points, catching corners,
   midpoints and centres. Dragged objects line up with other objects.
 - Text shapes: solid lettering in any installed font, with editable words, letter

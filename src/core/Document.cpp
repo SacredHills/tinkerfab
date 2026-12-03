@@ -37,6 +37,17 @@ bool unchanged(const Node& a, const Node& b)
            a.text == b.text && a.font == b.font && a.bold == b.bold;
 }
 
+// A copy sharing no mutable state with the original (geometry caches are filled
+// in lazily, so two threads must not share them).
+std::shared_ptr<Node> detached(const Node& n)
+{
+    auto copy = std::make_shared<Node>(n);
+    copy->cache.reset();
+    for (auto& child : copy->children)
+        child = detached(*child);
+    return copy;
+}
+
 // Express parent∘child as a single node transform. Fails if that needs shear.
 bool compose(const Node& parent, Node& child)
 {
@@ -213,12 +224,20 @@ std::vector<NodeId> Document::duplicate(const Ids& ids, const Vec3& offset)
 
 Status Document::group(const Ids& ids, GroupOp op, NodeId* result)
 {
-    Nodes members, rest;
+    PendingGroup pending;
+    if (const Status s = planGroup(ids, op, pending); !s)
+        return s;
+    if (const Status s = buildGroup(pending); !s)
+        return s;
+    return commitGroup(pending, result);
+}
+
+Status Document::planGroup(const Ids& ids, GroupOp op, PendingGroup& pending) const
+{
+    Nodes members;
     for (const auto& n : nodes_) {
-        if (!ids.count(n->id)) {
-            rest.push_back(n);
+        if (!ids.count(n->id))
             continue;
-        }
         if (n->locked)
             return Status::fail("Unlock the selected objects before grouping them.");
         members.push_back(n);
@@ -230,7 +249,8 @@ Status Document::group(const Ids& ids, GroupOp op, NodeId* result)
     g->kind = ShapeKind::Group;
     g->op = op;
     g->name = op == GroupOp::Intersect ? "Intersection" : "Group";
-    g->children = members;
+    for (const auto& m : members)
+        g->children.push_back(detached(*m));
     g->hole = std::all_of(members.begin(), members.end(), [](auto& m) { return m->hole; });
     for (const auto& m : members)
         if (!m->hole) {
@@ -238,10 +258,28 @@ Status Document::group(const Ids& ids, GroupOp op, NodeId* result)
             break;
         }
 
-    const Status status = guarded([&] { centreGroup(*g); });
-    if (!status)
-        return status;
+    pending = {std::move(g), std::move(members)};
+    return {};
+}
 
+Status Document::buildGroup(PendingGroup& pending)
+{
+    return guarded([&] { centreGroup(*pending.group); });
+}
+
+Status Document::commitGroup(const PendingGroup& pending, NodeId* result)
+{
+    Nodes rest;
+    std::size_t found = 0;
+    for (const auto& n : nodes_) {
+        if (std::find(pending.members.begin(), pending.members.end(), n) != pending.members.end())
+            ++found;
+        else
+            rest.push_back(n);
+    }
+    if (found != pending.members.size())
+        return Status::fail("The objects changed while they were being combined. Try again.");
+    auto g = std::make_shared<Node>(*pending.group);
     g->id = nextId_++;
     rest.push_back(g);
     if (result)
