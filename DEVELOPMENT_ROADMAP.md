@@ -11,8 +11,10 @@ Criterion: a working app that creates, displays and manipulates basic 3D objects
 - [x] OpenGL viewport: orbit, pan, zoom, perspective/orthographic, standard views
 - [x] Grid, axis indicator, navigation cube, selection outline
 - [x] Shape library (12 basic shapes, search), object selection
-- [~] Cross-platform build: configuration and CI exist; check the CI badge/runs for
-      the current state of Windows and macOS. Nobody has used the app by hand there.
+- [~] Cross-platform: builds and all tests pass in CI on Linux, Windows and macOS
+      (Apple Silicon). Windows CI has no OpenGL 3.3, so Windows 3D rendering is
+      **unverified**. Intel macOS is not tested. Nobody has used the app by hand on
+      real hardware on any platform.
 
 ## Phase 2: Tinkercad-style modeling
 Criterion: smooth, reliable basic modeling. Do not start Phase 4+ until a person

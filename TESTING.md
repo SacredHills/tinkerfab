@@ -22,5 +22,9 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
 
 Configure with `-DTINKERFAB_BUILD_TESTS=OFF` to skip them.
 
+CI (`.github/workflows/ci.yml`) runs on Linux, Windows and macOS. The Windows
+runner only has OpenGL 3.0, so it sets `TINKERFAB_ALLOW_NO_GL` to skip the render
+test.
+
 Not covered by automation: file dialogs, the recovery prompt, high-DPI screens,
 and how the controls feel with a real mouse or trackpad.
