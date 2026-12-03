@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
@@ -209,6 +210,29 @@ void MainWindow::createActions()
         a->setShortcut(K(QString::number(key++)));
     }
     viewMenu->addSeparator();
+    auto* backgrounds = viewMenu->addMenu("Background colour");
+    backgrounds->setObjectName("backgrounds");
+    auto useBackground = [this](const QColor& color) {
+        viewport_->setBackground(color);
+        QSettings().setValue("background", color.name());
+    };
+    const std::pair<const char*, QColor> presets[] = {
+        {"Gunmetal", Viewport::defaultBackground()}, {"Charcoal", {38, 40, 44}},
+        {"Black", {12, 13, 15}},                     {"Steel blue", {52, 68, 88}},
+        {"Light grey", {198, 202, 208}}};
+    for (const auto& [name, color] : presets) {
+        QPixmap swatch(16, 16);
+        swatch.fill(color);
+        backgrounds->addAction(QIcon(swatch), name, this,
+                               [useBackground, c = color] { useBackground(c); });
+    }
+    backgrounds->addAction("Custom…", this, [this, useBackground] {
+        const QColor c = QColorDialog::getColor(viewport_->background(), this, "Background colour");
+        if (c.isValid())
+            useBackground(c);
+    });
+    viewport_->setBackground(QColor(
+        QSettings().value("background", Viewport::defaultBackground().name()).toString()));
     auto* ortho = viewMenu->addAction("Flat (orthographic) view");
     ortho->setObjectName("orthographic");
     ortho->setCheckable(true);

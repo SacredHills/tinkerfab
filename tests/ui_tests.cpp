@@ -11,6 +11,7 @@
 #include <QDropEvent>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QSurfaceFormat>
@@ -196,7 +197,7 @@ TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
 {
     addCube();
     const auto labels = view().dimensionLabels();
-    ASSERT_EQ(labels.size(), 3u);
+    ASSERT_EQ(labels.size(), 4u); // width, depth, height, elevation
     for (const auto& label : labels)
         for (const Handle& h : view().handles())
             EXPECT_FALSE(label.rect.contains(h.screen)) << "a handle covers a size label";
@@ -214,6 +215,12 @@ TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
     QTest::keyClick(editor, Qt::Key_Return);
     EXPECT_NEAR(only()->size.z, 25.4, 1e-9);
     EXPECT_NEAR(worldBounds(*only()).min.z, 0, 1e-9);
+
+    view().editDimension(kElevation);
+    editor->setText("12");
+    QTest::keyClick(editor, Qt::Key_Return);
+    EXPECT_NEAR(worldBounds(*only()).min.z, 12, 1e-9);
+    EXPECT_NEAR(only()->size.z, 25.4, 1e-9);
 
     view().editDimension(1);
     editor->setText("99");
@@ -326,6 +333,23 @@ TEST_F(Ui, ViewportRendersTheSceneWithOpenGL)
     EXPECT_GT(pixel.red(), 120) << "the red cube should be drawn here";
     EXPECT_LT(pixel.blue(), 100);
     EXPECT_NE(pixel, empty.pixelColor(at.toPoint()));
+}
+
+TEST_F(Ui, BackgroundColourCanBeChangedAndIsRemembered)
+{
+    QMenu* menu = window.findChild<QMenu*>("backgrounds");
+    ASSERT_TRUE(menu);
+    auto choose = [menu](const QString& name) {
+        for (QAction* a : menu->actions())
+            if (a->text() == name)
+                a->trigger();
+    };
+    choose("Black");
+    EXPECT_EQ(view().background(), QColor(12, 13, 15));
+    MainWindow other;
+    EXPECT_EQ(other.viewport().background(), QColor(12, 13, 15));
+    choose("Gunmetal");
+    EXPECT_EQ(view().background(), Viewport::defaultBackground());
 }
 
 TEST_F(Ui, AutosaveWritesAndClearsARecoveryFile)

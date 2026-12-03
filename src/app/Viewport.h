@@ -29,7 +29,9 @@ struct Handle {
     bool behind = false;
 };
 
-// A clickable size read-out next to the selected object.
+// A clickable number next to the selected object. Axis 0-2 is a size; kElevation
+// is the height of its underside above the ground.
+constexpr int kElevation = 3;
 struct DimensionLabel {
     int axis;
     QRectF rect;
@@ -57,6 +59,10 @@ public:
 
     bool lockProportions = false;
     bool leftDragOrbits = false;
+
+    static QColor defaultBackground() { return {58, 64, 72}; } // gunmetal
+    QColor background() const { return background_; }
+    void setBackground(const QColor& color);
 
     // Add a library shape at the centre of the view.
     void addShape(const QString& libraryId);
@@ -122,6 +128,7 @@ private:
     bool clickNavCube(const QPointF& pos);
 
     Document& doc_;
+    QColor background_ = defaultBackground();
     Document::Ids selection_;
     CameraState camera_;
 

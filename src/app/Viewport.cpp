@@ -129,6 +129,14 @@ void Viewport::pruneSelection()
     setSelection(kept);
 }
 
+void Viewport::setBackground(const QColor& color)
+{
+    if (!color.isValid())
+        return;
+    background_ = color;
+    update();
+}
+
 // ---- camera ---------------------------------------------------------------
 
 Vec3 Viewport::eyeDirection() const
@@ -385,6 +393,20 @@ std::vector<DimensionLabel> Viewport::dimensionLabels() const
         }
         out.push_back({axis, rect, text});
     }
+    for (const Handle& h : taken) {
+        if (h.type != HandleType::Lift)
+            continue;
+        const double bottom = worldBounds(*single).min.z;
+        const QString text = QString::fromUtf8("\u2191 %1 %2")
+                                 .arg(std::round(bottom / unit * 1000) / 1000)
+                                 .arg(unitSuffix(doc_.units));
+        QRectF rect = fontMetrics().boundingRect(text);
+        rect.adjust(-8, -5, 8, 5);
+        rect.moveCenter(h.screen + QPointF(rect.width() / 2 + 18, -6));
+        rect.moveLeft(std::clamp(rect.left(), 4.0, std::max(4.0, width() - rect.width() - 4)));
+        rect.moveTop(std::clamp(rect.top(), 4.0, std::max(4.0, height() - rect.height() - 4)));
+        out.push_back({kElevation, rect, text});
+    }
     return out;
 }
 
@@ -405,9 +427,10 @@ void Viewport::editDimension(int axis)
         QRectF box(0, 0, std::max(label.rect.width() + 24, 90.0), 28);
         box.moveCenter(label.rect.center());
         editor_->setGeometry(box.toRect());
-        editor_->setText(label.text);
+        const QString value = axis == kElevation ? label.text.mid(2) : label.text;
+        editor_->setText(value);
         // Select just the number, so typing keeps the unit.
-        editor_->setSelection(0, int(label.text.indexOf(' ')));
+        editor_->setSelection(0, int(value.indexOf(' ')));
         editor_->show();
         editor_->setFocus();
     }
@@ -447,7 +470,12 @@ void Viewport::applyTypedDimension()
         return;
     }
     const bool uniform = lockProportions;
-    applyEdit({id}, [&](Node& n) { resizeOnFloor(n, axis, value * unit, uniform); });
+    applyEdit({id}, [&](Node& n) {
+        if (axis == kElevation)
+            n.position.z += value * unit - worldBounds(n).min.z;
+        else
+            resizeOnFloor(n, axis, value * unit, uniform);
+    });
 }
 
 bool Viewport::eventFilter(QObject* watched, QEvent* event)
@@ -953,7 +981,8 @@ void Viewport::drawScene()
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
     glStencilMask(0xff);
-    glClearColor(0.945f, 0.957f, 0.973f, 1);
+    glClearColor(float(background_.redF()), float(background_.greenF()),
+                 float(background_.blueF()), 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -975,12 +1004,19 @@ void Viewport::drawScene()
         g.program.setUniformValue("mode", mode);
     };
 
+    const bool dark = background_.lightnessF() < 0.5;
+    auto gridColor = [&](double strength) {
+        const QColor to = dark ? QColor(215, 228, 245) : QColor(40, 60, 90);
+        auto mix = [&](int a, int b) { return int(a + (b - a) * strength); };
+        return QColor(mix(background_.red(), to.red()), mix(background_.green(), to.green()),
+                      mix(background_.blue(), to.blue()));
+    };
     g.gridVao.bind();
-    uniforms({}, QColor(207, 218, 232), 0);
+    uniforms({}, gridColor(0.13), 0);
     glDrawArrays(GL_LINES, 0, g.minorCount);
-    uniforms({}, QColor(160, 178, 204), 0);
+    uniforms({}, gridColor(0.30), 0);
     glDrawArrays(GL_LINES, g.minorCount, g.majorCount);
-    const QColor axisColors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+    const QColor axisColors[3] = {{235, 85, 85}, {80, 195, 100}, {80, 145, 250}};
     for (int axis = 0; axis < 3; ++axis) {
         uniforms({}, axisColors[axis], 0);
         glDrawArrays(GL_LINES, g.minorCount + g.majorCount + 2 * axis, 2);
@@ -1106,7 +1142,8 @@ void Viewport::paintGL()
         drawScene();
         p.endNativePainting();
     } else {
-        p.fillRect(rect(), QColor(241, 244, 248));
+        p.fillRect(rect(), background_);
+        p.setPen(background_.lightnessF() < 0.5 ? Qt::white : Qt::black);
         p.drawText(rect().adjusted(40, 40, -40, -40), Qt::AlignCenter | Qt::TextWordWrap, glError_);
     }
     p.setRenderHint(QPainter::Antialiasing);
@@ -1119,10 +1156,10 @@ void drawLabel(QPainter& p, const QPointF& at, const QString& text)
     QRectF r = p.fontMetrics().boundingRect(text);
     r.adjust(-7, -4, 7, 4);
     r.moveCenter(at);
-    p.setPen(QPen(QColor(190, 200, 215), 1));
-    p.setBrush(QColor(255, 255, 255, 235));
+    p.setPen(QPen(QColor(112, 124, 140), 1));
+    p.setBrush(QColor(33, 37, 42, 238));
     p.drawRoundedRect(r, 5, 5);
-    p.setPen(QColor(30, 36, 48));
+    p.setPen(QColor(232, 236, 242));
     p.drawText(r, Qt::AlignCenter, text);
 }
 } // namespace
@@ -1158,7 +1195,8 @@ void Viewport::drawOverlay(QPainter& p)
             p.drawRect(QRectF(h.screen - QPointF(4.5, 4.5), QSizeF(9, 9)));
             break;
         case HandleType::Height:
-            p.setBrush(QColor(30, 36, 48));
+            p.setBrush(kAccent);
+            p.setPen(QPen(Qt::white, 1.4));
             p.drawRect(QRectF(h.screen - QPointF(4.5, 4.5), QSizeF(9, 9)));
             break;
         case HandleType::Lift:
@@ -1183,7 +1221,7 @@ void Viewport::drawOverlay(QPainter& p)
         case HandleType::Rotate: {
             const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
             p.setPen(QPen(colors[h.axis], 1.6));
-            p.setBrush(QColor(255, 255, 255, 230));
+            p.setBrush(QColor(245, 247, 250, 240));
             p.drawEllipse(h.screen, 8, 8);
             p.setBrush(Qt::NoBrush);
             p.drawArc(QRectF(h.screen - QPointF(4, 4), QSizeF(8, 8)), 90 * 16, 270 * 16);
@@ -1207,7 +1245,7 @@ void Viewport::drawOverlay(QPainter& p)
     if (!dragLabel_.isEmpty())
         drawLabel(p, lastPos_ + QPointF(0, -28), dragLabel_);
     if (doc_.nodes().empty() && !ghost_) {
-        p.setPen(QColor(100, 112, 130));
+        p.setPen(background_.lightnessF() < 0.5 ? QColor(178, 188, 202) : QColor(80, 92, 110));
         p.drawText(rect().adjusted(0, 0, 0, -30), Qt::AlignBottom | Qt::AlignHCenter,
                    "Drag a shape from the left, or double-click it, to start building.");
     }
@@ -1221,7 +1259,7 @@ void Viewport::drawAxes(QPainter& p)
 {
     const Vec3 toEye = eyeDirection(), up = upVector(), right = cross(toEye * -1.0, up);
     const QPointF origin(36, height() - 36);
-    const QColor colors[3] = {{220, 60, 60}, {50, 160, 70}, {40, 100, 220}};
+    const QColor colors[3] = {{235, 85, 85}, {80, 195, 100}, {80, 145, 250}};
     for (int axis = 0; axis < 3; ++axis) {
         Vec3 d;
         d[axis] = 1;
@@ -1268,11 +1306,11 @@ void Viewport::drawNavCube(QPainter& p)
             continue;
         const QPolygonF quad{screen(f.normal - f.u - f.v), screen(f.normal + f.u - f.v),
                              screen(f.normal + f.u + f.v), screen(f.normal - f.u + f.v)};
-        p.setPen(QPen(QColor(120, 135, 158), 1));
-        p.setBrush(QColor::fromHsv(215, 14, int(215 + 40 * facing)));
+        p.setPen(QPen(QColor(150, 162, 180), 1));
+        p.setBrush(QColor::fromHsv(213, 40, int(70 + 45 * facing)));
         p.drawPolygon(quad);
         if (facing > 0.45) {
-            p.setPen(QColor(55, 65, 85));
+            p.setPen(QColor(232, 236, 242));
             p.drawText(QRectF(screen(f.normal) - QPointF(30, 8), QSizeF(60, 16)), Qt::AlignCenter,
                        f.name);
         }

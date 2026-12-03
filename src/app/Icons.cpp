@@ -14,7 +14,7 @@ QIcon toolIcon(const QString& name)
     QPainter p(&pixmap);
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(2, 2); // drawn on a 24x24 grid
-    const QColor ink(52, 64, 84), accent(32, 132, 255);
+    const QColor ink(214, 222, 232), accent(76, 160, 240);
     p.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 
     auto line = [&](double x1, double y1, double x2, double y2) {

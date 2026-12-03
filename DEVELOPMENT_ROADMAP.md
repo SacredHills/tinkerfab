@@ -59,7 +59,8 @@ has tried this and agrees.
       (today a group keeps its children, so ungrouping recovers the inputs)
 
 ## Phase 7: Polish and release
-- [ ] Beginner/advanced modes, tutorial, dark theme, UI scaling
+- [~] Gunmetal dark theme and background colour choice (no light theme switch)
+- [ ] Beginner/advanced modes, tutorial, UI scaling
 - [ ] Background geometry work with progress and cancel
 - [~] Windows installer and portable zip, built and smoke-tested in CI (unsigned,
       no app icon, not yet tried on a real PC)
