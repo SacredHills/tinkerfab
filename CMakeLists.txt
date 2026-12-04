@@ -43,6 +43,7 @@ add_library(tfcore STATIC
   src/core/Threads.cpp
   src/core/Shaping.cpp
   src/core/ThreeMf.cpp
+  src/core/Textures.cpp
 )
 target_include_directories(tfcore PUBLIC src)
 target_include_directories(tfcore SYSTEM PRIVATE third_party/nanosvg)
@@ -63,6 +64,7 @@ add_library(tfapp STATIC
   src/app/Viewport.cpp
   src/app/AdvancedPanel.cpp
   src/app/SculptPanel.cpp
+  src/app/TexturePanel.cpp
   src/app/SketchDialog.cpp
   src/app/MainWindow.cpp
   src/app/ShapeLibrary.cpp

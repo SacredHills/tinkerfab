@@ -9,6 +9,7 @@
 #include "app/AiLink.h"
 #include "app/AiSetup.h"
 #include "app/SculptPanel.h"
+#include "app/TexturePanel.h"
 #include "app/PropertiesPanel.h"
 #include "app/SketchDialog.h"
 #include "app/ShapeLibrary.h"
@@ -744,6 +745,29 @@ TEST_F(Ui, AddKnurlButtonCutsTheSelectedRoundObject)
     EXPECT_LT(volume(worldShape(*doc().find(id))), 3.14159 * 100 * 20 - 50);
     doc().undo();
     EXPECT_EQ(doc().find(id)->kind, ShapeKind::Cylinder);
+}
+
+TEST_F(Ui, TexturesGoOnTopOfTheSelectedPart)
+{
+    Node plate = makeShape("box"); // 40 x 25 x 12
+    plate.position = {50, -20, 6};
+    view().setSelection({doc().add(plate)});
+    auto& panel = window.texturePanel();
+    auto* types = panel.findChild<QListWidget*>("textureType");
+    for (int type = 0; type < types->count(); ++type) {
+        SCOPED_TRACE(type);
+        view().setSelection({doc().nodes()[0]->id});
+        types->setCurrentRow(type);
+        const auto before = doc().nodes().size();
+        panel.findChild<QPushButton*>("addTexture")->click();
+        ASSERT_EQ(doc().nodes().size(), before + 1);
+        const Bounds b = worldBounds(*doc().nodes().back());
+        EXPECT_NEAR(b.center().x, 50, 2);
+        EXPECT_NEAR(b.center().y, -20, 2);
+        EXPECT_LT(b.min.z, 12) << "reaches into the part";
+        EXPECT_GT(b.max.z, 12) << "and out of its top";
+        EXPECT_EQ(view().selection(), (Document::Ids{doc().nodes().back()->id}));
+    }
 }
 
 TEST_F(Ui, UnitsOnlyChangeTheDisplay)

@@ -23,6 +23,7 @@ class AiLink;
 class ObjectTree;
 class PropertiesPanel;
 class SculptPanel;
+class TexturePanel;
 class ShapeLibrary;
 
 class MainWindow : public QMainWindow {
@@ -37,6 +38,7 @@ public:
     PropertiesPanel& properties() { return *properties_; }
     AdvancedPanel& advanced() { return *advanced_; }
     SculptPanel& sculptPanel() { return *sculpt_; }
+    TexturePanel& texturePanel() { return *textures_; }
     AiLink& aiLink() { return *aiLink_; }
     // Turn the AI connection on if it was left on.
     void restoreAiLink();
@@ -109,6 +111,7 @@ private:
     AdvancedPanel* advanced_;
     ShapeLibrary* library_;
     SculptPanel* sculpt_;
+    TexturePanel* textures_;
     ObjectTree* tree_;
     QTabWidget* tabs_;
     QComboBox* unitsBox_;

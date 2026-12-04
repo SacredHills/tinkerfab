@@ -1,6 +1,7 @@
 #include "core/Clay.h"
 #include "core/Shaping.h"
 #include "core/Threads.h"
+#include "core/Textures.h"
 #include "core/Import.h"
 #include "core/ProjectIO.h"
 #include "core/Snapping.h"
@@ -1380,4 +1381,42 @@ TEST(Shaping, KnurlCutsAGripAndLeavesTheInsideAlone)
     KnurlSpec deep;
     deep.depth = 8;
     EXPECT_THROW(knurled(plain, deep), GeometryError);
+}
+
+TEST(Textures, EveryPatternCutsOrSitsOnAPlateQuickly)
+{
+    for (int type = 0; type < 6; ++type) {
+        SCOPED_TRACE(type);
+        TextureSpec spec = textureDefaults(TextureType(type));
+        Node texture = makeTextureNode(spec);
+        EXPECT_LE(texture.size.x, spec.width + 0.01);
+        EXPECT_LE(texture.size.y, spec.depth + 0.01);
+        EXPECT_NEAR(texture.size.z, spec.height, 0.1);
+        EXPECT_EQ(texture.hole, type != int(TextureType::Dots));
+
+        // On a 5 mm plate: grips half sunk, vents right through the top 3 mm.
+        const bool vent = type >= int(TextureType::Slots);
+        texture.position.z = 5 - (vent ? 3 : texture.size.z / 2) + texture.size.z / 2;
+        Document doc;
+        const NodeId plate = doc.add(shape("box", {0, 0, 2.5}, {44, 34, 5}));
+        const auto start = std::chrono::steady_clock::now();
+        NodeId g = 0;
+        const Status s = doc.group({plate, doc.add(texture)}, GroupOp::Combine, &g);
+        ASSERT_TRUE(s) << s.message;
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        printf("texture %d grouped in %.1f s\n", type, seconds);
+        EXPECT_LT(seconds, 60);
+        const double change = nodeVolume(*doc.find(g)) - 44 * 34 * 5;
+        if (texture.hole)
+            EXPECT_LT(change, -50);
+        else
+            EXPECT_GT(change, 50);
+    }
+    TextureSpec bad = textureDefaults(TextureType::RoundHoles);
+    bad.size = 9;
+    EXPECT_THROW(makeTextureNode(bad), GeometryError);
+    TextureSpec huge = textureDefaults(TextureType::RoundHoles);
+    huge.width = huge.depth = 900;
+    EXPECT_THROW(makeTextureNode(huge), GeometryError);
 }

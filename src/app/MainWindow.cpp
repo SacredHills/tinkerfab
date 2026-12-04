@@ -8,6 +8,7 @@
 #include "app/PropertiesPanel.h"
 #include "app/SketchDialog.h"
 #include "app/SculptPanel.h"
+#include "app/TexturePanel.h"
 #include "app/ShapeLibrary.h"
 
 #include <QApplication>
@@ -93,6 +94,9 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     auto* left = tabbed("leftTabs", 230);
     left->addTab(library_, "Shapes");
     left->addTab(sculpt_, "Sculpt");
+    textures_ = new TexturePanel(doc_, *viewport_);
+    left->addTab(textures_, "Textures");
+    connect(viewport_, &Viewport::selectionChanged, textures_, &TexturePanel::refresh);
     dock("Shapes and sculpting", "shapes", left, Qt::LeftDockWidgetArea)
         ->setTitleBarWidget(new QWidget);
     tabs_ = tabbed("sideTabs", 290);
@@ -144,6 +148,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
         properties_->refresh();
         advanced_->refresh();
         sculpt_->refresh();
+    textures_->refresh();
         viewport_->update();
     });
     connect(snapBox_, &QComboBox::activated, this,

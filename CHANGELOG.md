@@ -47,6 +47,8 @@ Intel) and an Ubuntu package built by CI.
 - Fixed: exporting sculpted or very detailed models as STL froze the app. STL is now
   written straight from the triangles, and every export runs in the background
   with a Cancel box. STEP now says no to very detailed meshes instead of hanging.
+- A Textures tab adds ready-made grips (ridges, diamond knurl, raised dots) and
+  vents (slots, round holes, honeycomb) to the top of a part.
 - Advanced has a Knurl tool: cut a diamond or straight grip into a round object.
 - A selected hole shows how much material is left under it ("Under hole"), and
   a raised object how far it is above the floor. Click the number to set it.
