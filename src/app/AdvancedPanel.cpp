@@ -51,6 +51,7 @@ AdvancedPanel::AdvancedPanel(Document& doc, Viewport& viewport, QWidget* parent)
     add(patternPage(), "Pattern");
     add(threadPage(), "Screws and nuts");
     add(sketchPage(), "Sketch");
+    add(knurlPage(), "Knurl (grip)");
     outer->addWidget(pages_);
 
     connect(pages_, &QToolBox::currentChanged, this, [this](int page) {
@@ -265,6 +266,43 @@ QWidget* AdvancedPanel::sketchPage()
     return page;
 }
 
+QWidget* AdvancedPanel::knurlPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(note("Cut a grip into the side of a round object standing upright, such as "
+                           "a knob or handle. Select it, then press Add knurl."));
+    auto* form = new QFormLayout;
+    knurlStyle_ = combo("knurlStyle", {"Diamond", "Straight"});
+    knurlCount_ = counter("knurlCount", 40, 8);
+    knurlDepth_ = length("knurlDepth", 0.35);
+    knurlTop_ = length("knurlTop", 0);
+    knurlBottom_ = length("knurlBottom", 0);
+    form->addRow("Style", knurlStyle_);
+    form->addRow("Grooves around", knurlCount_);
+    form->addRow("Depth", knurlDepth_);
+    form->addRow("Smooth top", knurlTop_);
+    form->addRow("Smooth bottom", knurlBottom_);
+    layout->addLayout(form);
+    knurl_ = button("addKnurl", "Add knurl");
+    layout->addWidget(knurl_);
+    layout->addWidget(note("To change it afterwards, press Undo and add it again."));
+    layout->addStretch();
+    connect(knurl_, &QPushButton::clicked, this, [this] {
+        const auto n = single();
+        if (!n)
+            return;
+        KnurlSpec spec;
+        spec.diamond = knurlStyle_->currentIndex() == 0;
+        spec.count = knurlCount_->value();
+        spec.depth = knurlDepth_->mm();
+        spec.smoothTop = knurlTop_->mm();
+        spec.smoothBottom = knurlBottom_->mm();
+        emit knurlRequested(n->id, spec);
+    });
+    return page;
+}
+
 void AdvancedPanel::showThreadRows()
 {
     const auto type = ThreadSpec::Type(threadType_->currentIndex());
@@ -372,6 +410,7 @@ void AdvancedPanel::refresh()
     edgeCount_->setText(picking ? QString("%1 picked").arg(picked) : QString());
     edgeCount_->setVisible(picking);
     hollow_->setEnabled(one != nullptr);
+    knurl_->setEnabled(one != nullptr);
     repeat_->setEnabled(!viewport_.selection().empty());
     updateThread_->setVisible(one && one->thread);
 }

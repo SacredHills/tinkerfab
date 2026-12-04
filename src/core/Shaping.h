@@ -28,6 +28,18 @@ enum class OpenSide { None, Top, Bottom, Front, Back, Left, Right };
 // The object as a shell `wall` millimetres thick, open on one flat side or closed.
 Node hollowed(const Node& node, double wall, OpenSide open);
 
+// ---- Knurl (grip texture) ----
+
+struct KnurlSpec {
+    bool diamond = true; // else straight ridges
+    int count = 40;      // grooves around
+    double depth = 0.35; // mm
+    double smoothTop = 0, smoothBottom = 0; // bands left plain, mm
+};
+// A round object standing upright with a grip cut into its outer side. Anything
+// inside the groove depth (holes, pockets) is left as it was.
+Node knurled(const Node& node, const KnurlSpec& spec);
+
 // ---- Patterns ----
 
 struct PatternSpec {

@@ -728,6 +728,24 @@ TEST_F(Ui, ShowsAndSetsTheSpaceUnderAHole)
     EXPECT_EQ(label(), "") << "resting on the floor";
 }
 
+TEST_F(Ui, AddKnurlButtonCutsTheSelectedRoundObject)
+{
+    const NodeId id = doc().add(makeShape("cylinder"));
+    view().setSelection({id});
+    auto* panel = &window.advanced();
+    panel->refresh();
+    panel->findChild<QSpinBox*>("knurlCount")->setValue(16);
+    auto* button = panel->findChild<QPushButton*>("addKnurl");
+    ASSERT_TRUE(button->isEnabled());
+    window.slowGroupDelayMs = 60000; // wait for it, without the Cancel box
+    button->click();
+    ASSERT_TRUE(doc().find(id));
+    EXPECT_EQ(doc().find(id)->kind, ShapeKind::Imported);
+    EXPECT_LT(volume(worldShape(*doc().find(id))), 3.14159 * 100 * 20 - 50);
+    doc().undo();
+    EXPECT_EQ(doc().find(id)->kind, ShapeKind::Cylinder);
+}
+
 TEST_F(Ui, UnitsOnlyChangeTheDisplay)
 {
     addCube();

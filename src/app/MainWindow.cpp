@@ -34,6 +34,7 @@
 #include <QTimer>
 #include <QUrl>
 #include "core/Import.h"
+#include "core/Shaping.h"
 #include "core/ThreeMf.h"
 #include <Standard_Failure.hxx>
 #include <QFileInfo>
@@ -101,6 +102,7 @@ MainWindow::MainWindow(const QString& recoveryDir, QWidget* parent) : QMainWindo
     tabs_->setTabVisible(tabs_->indexOf(tree_), false); // View menu shows it
     dock("Side panel", "side", tabs_, Qt::RightDockWidgetArea)->setTitleBarWidget(new QWidget);
     connect(advanced_, &AdvancedPanel::sketchRequested, this, &MainWindow::sketch);
+    connect(advanced_, &AdvancedPanel::knurlRequested, this, &MainWindow::knurl);
 
     setAcceptDrops(true);
     createActions();
@@ -556,6 +558,36 @@ void MainWindow::groupSelection(GroupOp op)
             viewport_->showMessage("Grouped, but not welded: some parts are too detailed. "
                                    "Each part keeps its shape and color.");
     }
+}
+
+void MainWindow::knurl(NodeId id, const KnurlSpec& spec)
+{
+    const NodePtr before = doc_.find(id);
+    if (grouping_ || !before)
+        return;
+    auto result = std::make_shared<Node>();
+    auto work = [copy = Document::snapshot({before}).front(), spec, result]() -> Status {
+        try {
+            *result = knurled(*copy, spec);
+            return {};
+        } catch (const std::exception& e) {
+            return Status::fail(e.what());
+        }
+    };
+    Status s;
+    grouping_ = true;
+    const bool finished = buildInBackground(std::move(work), "Knurl",
+                                            "Cutting the grip…\nThis can take a little while.", s);
+    grouping_ = false;
+    if (!finished)
+        return viewport_->showMessage("Cancelled. Nothing was changed.");
+    if (s && doc_.find(id) != before)
+        s = Status::fail("The object changed while it was being cut. Try again.");
+    if (s)
+        s = doc_.edit({id}, [&](Node& n) { n = *result; });
+    report(s);
+    if (s)
+        viewport_->showMessage("Knurl added.");
 }
 
 void MainWindow::splitSelection(int axis, double at)

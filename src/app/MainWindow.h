@@ -16,6 +16,8 @@ class QMenu;
 
 namespace tf {
 
+struct KnurlSpec;
+
 class AdvancedPanel;
 class AiLink;
 class ObjectTree;
@@ -52,6 +54,8 @@ public:
                       bool* cancelled = nullptr);
     // How long a group or export may take before the Cancel box appears.
     int slowGroupDelayMs = 400;
+    // Cut a grip into one round object, off the UI thread.
+    void knurl(NodeId id, const KnurlSpec& spec);
     // Cut the selected objects with the plane `axis` = `at`.
     void splitSelection(int axis, double at);
     // Ask where to cut, with a preview.

@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Document.h"
+#include "core/Shaping.h"
 #include "core/Threads.h"
 
 #include <QWidget>
@@ -28,6 +29,7 @@ public:
 
 signals:
     void sketchRequested();
+    void knurlRequested(tf::NodeId id, const tf::KnurlSpec& spec);
 
 protected:
     void hideEvent(QHideEvent* e) override;
@@ -38,6 +40,7 @@ private:
     QWidget* patternPage();
     QWidget* threadPage();
     QWidget* sketchPage();
+    QWidget* knurlPage();
     void report(const Status& status, const QString& done = {});
     NodePtr single() const;
     void applyEdges();
@@ -57,6 +60,10 @@ private:
     std::shared_ptr<const ThreadSpec> shownSpec_;
 
     QToolBox* pages_;
+    QComboBox* knurlStyle_;
+    QSpinBox* knurlCount_;
+    LengthBox *knurlDepth_, *knurlTop_, *knurlBottom_;
+    QPushButton* knurl_;
     QPushButton *pick_, *allEdges_, *applyEdges_;
     QComboBox* edgeStyle_;
     LengthBox* edgeSize_;

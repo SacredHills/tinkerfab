@@ -16,6 +16,8 @@
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRep_Tool.hxx>
+#include <gp_Ax2.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
@@ -351,6 +353,116 @@ Node finishEdges(const Node& node, const std::vector<int>& chosen, double size, 
         return baked(node, result);
     } catch (const Standard_Failure&) {
         throw GeometryError(tooBig);
+    }
+}
+
+namespace {
+
+// A solid of radius `outer` at the ridges and `inner` in the grooves, from z0 to
+// z1 about the Z axis. Diamonds are a checkerboard of ridge and groove points.
+TopoDS_Shape knurlSolid(const KnurlSpec& spec, double outer, double inner, double z0, double z1)
+{
+    const int columns = 2 * spec.count;
+    int rows = 1; // straight ridges run the whole way
+    if (spec.diamond) { // diamonds a little taller than wide, like a metal knurl
+        const double half = kPi * outer / spec.count * 1.7;
+        rows = std::max(2, int(std::lround((z1 - z0) / half)));
+    }
+    if (2 * columns * rows > 8000)
+        throw GeometryError("That knurl is too fine for this size. Use fewer grooves.");
+
+    std::vector<float> v;
+    for (int j = 0; j <= rows; ++j)
+        for (int i = 0; i < columns; ++i) {
+            const bool ridge = (i + (spec.diamond ? j : 0)) % 2 == 0;
+            const double r = ridge ? outer : inner, a = i * kPi / spec.count;
+            v.insert(v.end(), {float(r * std::cos(a)), float(r * std::sin(a)),
+                               float(z0 + (z1 - z0) * j / rows)});
+        }
+    std::vector<std::uint32_t> t;
+    auto at = [&](int i, int j) { return std::uint32_t(j * columns + (i + columns) % columns); };
+    auto triangle = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        t.insert(t.end(), {a, b, c});
+    };
+    for (int j = 0; j < rows; ++j)
+        for (int i = 0; i < columns; ++i) {
+            // Split each cell along the diagonal that joins its two groove points.
+            if (!spec.diamond || (i + j) % 2 == 0) {
+                triangle(at(i, j), at(i + 1, j), at(i, j + 1));
+                triangle(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+            } else {
+                triangle(at(i, j), at(i + 1, j), at(i + 1, j + 1));
+                triangle(at(i, j), at(i + 1, j + 1), at(i, j + 1));
+            }
+        }
+    const auto bottom = std::uint32_t(v.size() / 3), top = bottom + 1;
+    v.insert(v.end(), {0, 0, float(z0), 0, 0, float(z1)});
+    for (int i = 0; i < columns; ++i) {
+        triangle(bottom, at(i + 1, 0), at(i, 0));
+        triangle(top, at(i, rows), at(i + 1, rows));
+    }
+
+    Bounds bounds;
+    for (std::size_t i = 0; i < v.size(); i += 3)
+        bounds.add(Vec3{v[i], v[i + 1], v[i + 2]});
+    Node solid;
+    solid.kind = ShapeKind::Imported;
+    solid.model = makeMeshModel(std::move(v), std::move(t));
+    solid.size = solid.model->size;
+    solid.position = bounds.center();
+    return worldShape(solid);
+}
+
+} // namespace
+
+Node knurled(const Node& node, const KnurlSpec& spec)
+{
+    requireExact(node);
+    if (spec.count < 8 || spec.count > 200)
+        throw GeometryError("Use between 8 and 200 grooves.");
+    if (!std::isfinite(spec.depth) || spec.depth < 0.05)
+        throw GeometryError("The depth must be at least 0.05 mm.");
+    if (!(spec.smoothTop >= 0) || !(spec.smoothBottom >= 0))
+        throw GeometryError("The smooth bands cannot be negative.");
+    const char* const wrong = "The knurl could not be cut here. Try another depth or number of "
+                              "grooves.";
+    try {
+        const TopoDS_Shape shape = worldShape(node);
+        const Bounds b = exactBounds(shape);
+        const Vec3 size = b.size(), centre = b.center();
+        if (std::abs(size.x - size.y) > 0.03 * std::max(size.x, size.y))
+            throw GeometryError("Knurl works on round objects standing upright.");
+        const double radius = std::max(size.x, size.y) / 2;
+        if (spec.depth > radius / 4)
+            throw GeometryError("That is too deep for something this small.");
+        // Reach past an end with no smooth band, so no thin lip is left there.
+        const double z0 = spec.smoothBottom > 0 ? b.min.z + spec.smoothBottom : b.min.z - 0.5;
+        const double z1 = spec.smoothTop > 0 ? b.max.z - spec.smoothTop : b.max.z + 0.5;
+        if (z1 - z0 < 1)
+            throw GeometryError("The smooth bands leave no room for the knurl.");
+
+        // Ridges stand a hair proud, which leaves small flats on their tips.
+        const double crest = radius + std::min(0.06, spec.depth / 5);
+        const TopoDS_Shape teeth = knurlSolid(spec, crest, radius - spec.depth, z0, z1);
+        const TopoDS_Shape around =
+            BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z0), gp_Dir(0, 0, 1)), 2 * radius + 2,
+                                     z1 - z0)
+                .Shape();
+        BRepAlgoAPI_Cut ring(around, teeth);
+        if (!ring.IsDone())
+            throw GeometryError(wrong);
+        Affine place;
+        place.translation = {centre.x, centre.y, 0};
+        BRepAlgoAPI_Cut cut(shape, applyAffine(ring.Shape(), place));
+        if (!cut.IsDone())
+            throw GeometryError(wrong);
+        const TopoDS_Shape result = cut.Shape();
+        if (result.IsNull() || !isValidSolid(result) || volume(result) < 1e-6 ||
+            volume(result) > volume(shape) - 1e-3)
+            throw GeometryError(wrong);
+        return baked(node, result);
+    } catch (const Standard_Failure&) {
+        throw GeometryError(wrong);
     }
 }
 

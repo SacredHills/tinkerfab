@@ -1344,3 +1344,40 @@ TEST(Export, DetailedSculptedModelsSaveQuickly)
 
     EXPECT_THROW(exportStep({figure}, dir.path / "figure.step"), GeometryError);
 }
+
+TEST(Shaping, KnurlCutsAGripAndLeavesTheInsideAlone)
+{
+    Document doc;
+    const NodeId body = doc.add(shape("cylinder", {30, -20, 9}, {19, 19, 18}));
+    Node bore = shape("cylinder", {30, -20, 6}, {6, 6, 14});
+    bore.hole = true;
+    NodeId g = 0;
+    ASSERT_TRUE(doc.group({body, doc.add(bore)}, GroupOp::Combine, &g));
+    const Node plain = *doc.find(g);
+    const double before = nodeVolume(plain);
+    const double side = kPi * 19 * 18;
+
+    for (bool diamond : {true, false}) {
+        SCOPED_TRACE(diamond);
+        KnurlSpec spec;
+        spec.diamond = diamond;
+        spec.count = 24;
+        const Node grip = knurled(plain, spec);
+        const double gone = before - nodeVolume(grip);
+        EXPECT_GT(gone, side * 0.35 * 0.2);
+        EXPECT_LT(gone, side * 0.35); // only a skin as deep as the grooves
+        EXPECT_NEAR(grip.size.x, 19, 0.1);
+        EXPECT_NEAR(grip.size.z, 18, 0.01);
+        EXPECT_NEAR(grip.position.x, 30, 0.1);
+        EXPECT_NEAR(grip.position.y, -20, 0.1);
+        EXPECT_NEAR(worldBounds(grip).min.z, 0, 0.01);
+
+        spec.smoothTop = 6;
+        spec.smoothBottom = 6;
+        EXPECT_LT(before - nodeVolume(knurled(plain, spec)), gone * 0.5);
+    }
+    EXPECT_THROW(knurled(shape("box", {0, 0, 5}, {40, 10, 10}), {}), GeometryError);
+    KnurlSpec deep;
+    deep.depth = 8;
+    EXPECT_THROW(knurled(plain, deep), GeometryError);
+}
