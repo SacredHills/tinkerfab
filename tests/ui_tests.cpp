@@ -692,6 +692,42 @@ TEST_F(Ui, ClickingASizeLabelLetsYouTypeTheSize)
     EXPECT_EQ(view().selection().size(), 1u);
 }
 
+TEST_F(Ui, ShowsAndSetsTheSpaceUnderAHole)
+{
+    Node box = makeShape("cube");
+    box.size = {60, 60, 20};
+    box.position = {0, 0, 10};
+    doc().add(box);
+    Node hole = makeShape("cube");
+    hole.hole = true;
+    hole.size = {40, 40, 30};
+    hole.position = {0, 0, 20}; // underside 5 mm up
+    const NodeId id = doc().add(hole);
+    view().setSelection({id});
+
+    auto label = [&] {
+        for (const auto& l : view().dimensionLabels())
+            if (l.axis == kGapLabel)
+                return l.text;
+        return QString();
+    };
+    EXPECT_EQ(label(), "Under hole 5 mm");
+    view().editDimension(kGapLabel);
+    ASSERT_TRUE(view().dimensionEditor());
+    EXPECT_EQ(view().dimensionEditor()->text(), "5 mm");
+    view().dimensionEditor()->setText("2");
+    QTest::keyClick(view().dimensionEditor(), Qt::Key_Return);
+    EXPECT_NEAR(worldBounds(*doc().find(id)).min.z, 2, 1e-9);
+    EXPECT_NEAR(doc().find(id)->size.z, 30, 1e-9) << "moved, not stretched";
+    EXPECT_EQ(label(), "Under hole 2 mm");
+
+    // The same hole away from any solid reports its height above the floor.
+    ASSERT_TRUE(doc().edit({id}, [](Node& n) { n.position.x = 200; }));
+    EXPECT_EQ(label(), "Above floor 2 mm");
+    ASSERT_TRUE(doc().edit({id}, [](Node& n) { n.position.z = 15; }));
+    EXPECT_EQ(label(), "") << "resting on the floor";
+}
+
 TEST_F(Ui, UnitsOnlyChangeTheDisplay)
 {
     addCube();

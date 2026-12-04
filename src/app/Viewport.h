@@ -34,11 +34,22 @@ struct Handle {
     double ringAngle = 0; // Rotate: where on its ring the arrow sits, radians
 };
 
-// A clickable size next to the selected object (axis 0 width, 1 depth, 2 height).
+// A clickable size next to the selected object (axis 0 width, 1 depth, 2 height,
+// kGapLabel the space underneath).
 struct DimensionLabel {
     int axis;
     QRectF rect;
     QString text;
+};
+
+constexpr int kGapLabel = 3;
+
+// The space under the selected object: what is left below a hole, down to the
+// underside of the solid it cuts, or else the height above the floor.
+struct GapMeasure {
+    Vec3 from, to; // straight up, from the reference level to the object's underside
+    double mm;     // to.z - from.z
+    bool underHole;
 };
 
 // A point the measuring tool caught, and what kind of point it is.
@@ -117,6 +128,7 @@ public:
     QPointF project(const Vec3& world) const;
     std::vector<Handle> handles() const;
     std::vector<DimensionLabel> dimensionLabels() const;
+    std::optional<GapMeasure> gapBelow() const;
     // Open a text box over a size label. Enter applies, Escape cancels.
     void editDimension(int axis);
     // Open a text box asking how far to turn about a world axis.

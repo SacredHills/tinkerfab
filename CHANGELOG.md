@@ -47,5 +47,7 @@ Intel) and an Ubuntu package built by CI.
 - Fixed: exporting sculpted or very detailed models as STL froze the app. STL is now
   written straight from the triangles, and every export runs in the background
   with a Cancel box. STEP now says no to very detailed meshes instead of hanging.
+- A selected hole shows how much material is left under it ("Under hole"), and
+  a raised object how far it is above the floor. Click the number to set it.
 - Fixed: Smooth outline reported "outlines cross themselves" on thin shapes such
   as window bars.

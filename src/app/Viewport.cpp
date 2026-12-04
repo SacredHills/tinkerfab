@@ -486,6 +486,36 @@ void Viewport::drawRotation(QPainter& p, const std::vector<Handle>& list)
 
 // ---- size labels ----------------------------------------------------------
 
+std::optional<GapMeasure> Viewport::gapBelow() const
+{
+    const auto n = singleEditable();
+    if (!n)
+        return std::nullopt;
+    const Bounds b = worldBounds(*n);
+    double level = 0;
+    bool underHole = false;
+    if (n->hole)
+        for (const auto& other : doc_.nodes()) {
+            if (other->hole || !other->visible || other->id == n->id)
+                continue;
+            const Bounds s = worldBounds(*other);
+            bool overlaps = true;
+            for (int k = 0; k < 3; ++k)
+                overlaps &= b.min[k] < s.max[k] - 1e-6 && b.max[k] > s.min[k] + 1e-6;
+            if (overlaps) {
+                level = underHole ? std::min(level, s.min.z) : s.min.z;
+                underHole = true;
+            }
+        }
+    const double gap = b.min.z - level;
+    if (!underHole && std::abs(gap) < 1e-3)
+        return std::nullopt; // resting on the floor: nothing to say
+    // On the corner nearest the camera.
+    const Vec3 eye = eyeDirection();
+    const double x = eye.x < 0 ? b.min.x : b.max.x, y = eye.y < 0 ? b.min.y : b.max.y;
+    return GapMeasure{{x, y, level}, {x, y, b.min.z}, gap, underHole};
+}
+
 std::vector<DimensionLabel> Viewport::dimensionLabels() const
 {
     std::vector<DimensionLabel> out;
@@ -561,6 +591,22 @@ std::vector<DimensionLabel> Viewport::dimensionLabels() const
         }
         out.push_back({axis, rect, text});
     }
+
+    if (const auto gap = gapBelow()) {
+        // A hole that goes right through leaves nothing, not a negative amount.
+        const double shown = gap->underHole ? std::max(0.0, gap->mm) : gap->mm;
+        const QString text = (gap->underHole ? "Under hole " : "Above floor ") + number(shown);
+        const QPointF at = (project(gap->from) + project(gap->to)) / 2;
+        const double outwards = at.x() < middle.x() ? -1 : 1;
+        QRectF rect = makeRect(text);
+        for (int step = 0; step < 12; ++step) {
+            rect.moveCenter(at + QPointF(outwards * (rect.width() / 2 + 12 + step * 14), 0));
+            keepInside(rect);
+            if (!blocked(rect, 6))
+                break;
+        }
+        out.push_back({kGapLabel, rect, text});
+    }
     return out;
 }
 
@@ -573,8 +619,10 @@ void Viewport::editDimension(int axis)
         editorAxis_ = axis;
         editorRotates_ = false;
         editorNode_ = *selection_.begin();
-        // The height label carries a word in front of its number.
-        const QString value = axis == 2 ? label.text.section(' ', 1) : label.text;
+        // Some labels carry words in front of their number.
+        const QString value = axis == 2           ? label.text.section(' ', 1)
+                              : axis == kGapLabel ? label.text.section(' ', 2)
+                                                  : label.text;
         // Select just the number, so typing keeps the unit.
         openEditor(label.rect.center(), value, int(value.indexOf(' ')));
     }
@@ -660,6 +708,14 @@ void Viewport::applyTypedDimension()
     closeEditor();
     if (!ok) {
         showMessage("Type a number, for example 25 or 1.5in.");
+        return;
+    }
+    if (axis == kGapLabel) { // move up or down until the space is as typed
+        const auto gap = gapBelow();
+        if (gap && singleEditable()->id == id) {
+            const double rise = value * unit - gap->mm;
+            applyEdit({id}, [&](Node& n) { n.position.z += rise; });
+        }
         return;
     }
     const bool uniform = lockProportions;
@@ -2009,9 +2065,18 @@ void Viewport::drawOverlay(QPainter& p)
     p.setOpacity(1.0);
     if (editing && drag_ != Drag::Orbit && drag_ != Drag::Pan && drag_ != Drag::Move &&
         !turning &&
-        hoverAxis_ < 0)
+        hoverAxis_ < 0) {
+        if (const auto gap = gapBelow()) {
+            const QPointF a = project(gap->from), b = project(gap->to), tick(6, 0);
+            p.setPen(QPen(QColor(255, 190, 60), 1.6, Qt::DashLine));
+            p.drawLine(a, b);
+            p.setPen(QPen(QColor(255, 190, 60), 1.6));
+            p.drawLine(a - tick, a + tick);
+            p.drawLine(b - tick, b + tick);
+        }
         for (const DimensionLabel& label : dimensionLabels())
             drawLabel(p, label.rect.center(), label.text);
+    }
     if (cutPlane_) {
         Bounds all;
         for (NodeId id : selection_)
